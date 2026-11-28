@@ -1571,3 +1571,35 @@ select.input {
     display: none;
   }
 }
+
+/* Documento de orden de compra (/purchases/[id]/imprimir) */
+.documento-impresion {
+  max-width: 820px;
+  padding: 32px;
+  background: #fff;
+  border: 1px solid var(--borde);
+  border-radius: 12px;
+}
+
+@media print {
+  .sidebar,
+  .sidebar-backdrop,
+  .topbar,
+  .solo-pantalla {
+    display: none !important;
+  }
+  .app-main {
+    margin-left: 0;
+  }
+  .page {
+    padding: 0;
+  }
+  body {
+    background: #fff;
+  }
+  .documento-impresion {
+    max-width: none;
+    padding: 0;
+    border: none;
+  }
+}

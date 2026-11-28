@@ -53,7 +53,7 @@ func (d *DatabaseConnection) ObtenerConexion() *sql.DB {
 // verificarEsquema avisa si falta alguna migración. El esquema lo crean
 // db/init.sql y db/migrations/*.sql; la aplicación ya no crea tablas al arrancar.
 func (d *DatabaseConnection) verificarEsquema() {
-	for _, version := range []string{"001_logistica", "002_entregas_stock", "003_usuarios_acceso"} {
+	for _, version := range []string{"001_logistica", "002_entregas_stock", "003_usuarios_acceso", "004_ordenes_compra"} {
 		var aplicada bool
 		err := d.conexion.QueryRow(`SELECT EXISTS (SELECT 1 FROM schema_migraciones WHERE "version" = $1)`, version).Scan(&aplicada)
 		if err != nil || !aplicada {

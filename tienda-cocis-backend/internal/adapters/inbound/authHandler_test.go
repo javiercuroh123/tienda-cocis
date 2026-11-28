@@ -57,6 +57,28 @@ func (f *fakeEntregas) CambiarEstado(id string, s domain.SolicitudEstado) (*doma
 	return &domain.Entrega{IdEntrega: id, Estado: s.Estado}, nil
 }
 
+type fakeCompras struct {
+	creada    domain.OrdenCompra
+	solicitud domain.SolicitudEstadoOrden
+}
+
+func (f *fakeCompras) Listar() ([]domain.OrdenCompra, error) { return []domain.OrdenCompra{}, nil }
+func (f *fakeCompras) Obtener(id string) (*domain.OrdenCompra, error) {
+	return &domain.OrdenCompra{IdOrden: id}, nil
+}
+func (f *fakeCompras) Eliminar(string) error { return nil }
+func (f *fakeCompras) Crear(o domain.OrdenCompra) (*domain.OrdenCompra, error) {
+	f.creada = o
+	return &o, nil
+}
+func (f *fakeCompras) Actualizar(id string, o domain.OrdenCompra) (*domain.OrdenCompra, error) {
+	return &o, nil
+}
+func (f *fakeCompras) CambiarEstado(id string, s domain.SolicitudEstadoOrden) (*domain.OrdenCompra, error) {
+	f.solicitud = s
+	return &domain.OrdenCompra{IdOrden: id, Estado: s.Estado}, nil
+}
+
 type fakeUsuariosHTTP struct{}
 
 func (fakeUsuariosHTTP) Listar() ([]domain.Usuario, error) { return []domain.Usuario{}, nil }
@@ -73,6 +95,7 @@ type servidorPrueba struct {
 	http.Handler
 	movimientos *fakeMovimientos
 	entregas    *fakeEntregas
+	compras     *fakeCompras
 }
 
 func nuevoServidorPrueba() *servidorPrueba {
@@ -83,8 +106,10 @@ func nuevoServidorPrueba() *servidorPrueba {
 	RegistrarUsuarios(mux, fakeUsuariosHTTP{})
 	RegistrarMovimientos(mux, movs)
 	RegistrarEntregas(mux, ents)
+	compras := &fakeCompras{}
+	RegistrarCompras(mux, compras)
 	mux.HandleFunc("/api/products", func(w http.ResponseWriter, r *http.Request) { responderJSON(w, http.StatusOK, []string{}) })
-	return &servidorPrueba{Handler: ProtegerAPI(mux, fakeAuth{}), movimientos: movs, entregas: ents}
+	return &servidorPrueba{Handler: ProtegerAPI(mux, fakeAuth{}), movimientos: movs, entregas: ents, compras: compras}
 }
 
 func (s *servidorPrueba) pedir(metodo, ruta, token, cuerpo string, cabeceras ...string) *httptest.ResponseRecorder {
@@ -203,5 +228,33 @@ func TestMeDevuelveUsuarioDeLaSesion(t *testing.T) {
 	w := nuevoServidorPrueba().pedir("GET", "/api/auth/me", "t-rep", "")
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"rol":"repartidor"`) {
 		t.Errorf("me: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestRepartidorNoVeCompras(t *testing.T) {
+	s := nuevoServidorPrueba()
+	if w := s.pedir("GET", "/api/purchase-orders", "t-rep", ""); w.Code != http.StatusForbidden {
+		t.Fatalf("codigo = %d, se esperaba 403", w.Code)
+	}
+	if w := s.pedir("GET", "/api/purchase-orders", "t-alm", ""); w.Code != http.StatusOK {
+		t.Errorf("almacenero: codigo = %d, se esperaba 200", w.Code)
+	}
+}
+
+func TestCompraSinJSONDa415(t *testing.T) {
+	s := nuevoServidorPrueba()
+	if w := s.pedir("POST", "/api/purchase-orders/oc-1/estado", "t-alm", "x", "Content-Type", "text/plain"); w.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("codigo = %d, se esperaba 415", w.Code)
+	}
+}
+
+func TestCreadorYResponsableDeCompraSalenDeLaSesion(t *testing.T) {
+	s := nuevoServidorPrueba()
+	if w := s.pedir("POST", "/api/purchase-orders", "t-alm", `{"idUsuario":"otro","idProveedor":"p","idAlmacen":"a","detalles":[]}`); w.Code != http.StatusCreated {
+		t.Fatalf("crear: codigo = %d", w.Code)
+	}
+	s.pedir("POST", "/api/purchase-orders/oc-1/estado", "t-alm", `{"estado":"recibida","idUsuario":"otro"}`)
+	if s.compras.creada.IdUsuario != "usr-alm" || s.compras.solicitud.IdUsuario != "usr-alm" {
+		t.Errorf("creada=%q solicitud=%q, se esperaba usr-alm", s.compras.creada.IdUsuario, s.compras.solicitud.IdUsuario)
 	}
 }

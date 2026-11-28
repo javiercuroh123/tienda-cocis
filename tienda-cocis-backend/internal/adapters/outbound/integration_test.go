@@ -27,6 +27,8 @@ type entorno struct {
 	auth        ports.AuthService
 	usuariosDB  ports.UsuarioRepository
 	sesionesDB  ports.SesionRepository
+	compras     ports.PurchaseService
+	proveedores ports.CatalogService[domain.Proveedor]
 }
 
 func preparar(t *testing.T) *entorno {
@@ -49,6 +51,8 @@ func preparar(t *testing.T) *entorno {
 		productos:   core.NuevoServicioProducto(outbound.NuevoRepositorioProducto(db)),
 		almacenes:   core.NuevoServicioCatalogo[domain.Almacen](outbound.NuevoRepositorioAlmacen(db), "alm"),
 		transportes: core.NuevoServicioCatalogo[domain.Transporte](outbound.NuevoRepositorioTransporte(db), "trp"),
+		compras:     core.NuevoServicioCompra(outbound.NuevoRepositorioOrdenCompra(db), outbound.NuevaUnidadDeTrabajo(db)),
+		proveedores: core.NuevoServicioCatalogo[domain.Proveedor](outbound.NuevoRepositorioProveedor(db), "prov"),
 	}
 }
 

@@ -39,6 +39,17 @@ type DeliveryService interface {
 	CambiarEstado(idEntrega string, solicitud domain.SolicitudEstado) (*domain.Entrega, error)
 }
 
+// PurchaseService gestiona las órdenes de compra. Recibir una orden registra las
+// entradas en la misma transacción que el cambio de estado.
+type PurchaseService interface {
+	Listar() ([]domain.OrdenCompra, error)
+	Obtener(idOrden string) (*domain.OrdenCompra, error)
+	Crear(orden domain.OrdenCompra) (*domain.OrdenCompra, error) // orden.IdUsuario es quien la crea
+	Actualizar(idOrden string, orden domain.OrdenCompra) (*domain.OrdenCompra, error)
+	Eliminar(idOrden string) error
+	CambiarEstado(idOrden string, solicitud domain.SolicitudEstadoOrden) (*domain.OrdenCompra, error)
+}
+
 // AuthService inicia y cierra sesiones. El token es el código en claro de la cookie.
 type AuthService interface {
 	IniciarSesion(correo, clave string) (token string, usuario *domain.Usuario, err error)

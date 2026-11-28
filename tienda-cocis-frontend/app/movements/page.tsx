@@ -10,7 +10,7 @@ import { useSesion } from "../../components/sesion";
 import { obtenerInventario } from "../../services/inventoryService";
 import { obtenerMovimientos, registrarMovimiento } from "../../services/logisticsService";
 import { obtenerProductos } from "../../services/productService";
-import { descargarCSV, diaCorto, fechaHora, hora } from "../../lib/format";
+import { descargarCSV, diaCorto, fechaHora, hora, numeroOrden } from "../../lib/format";
 import type { Almacen, Estrategia, Inventario, Movimiento, MovimientoEntrada, Producto, TipoMovimiento } from "../../types";
 
 const vacio: MovimientoEntrada = {
@@ -116,8 +116,8 @@ export default function MovementsPage() {
   const exportar = () =>
     descargarCSV(
       "movimientos.csv",
-      ["ID", "Fecha y hora", "Tipo", "Producto", "Almacén", "Cantidad", "Responsable", "Transferencia", "Entrega"],
-      historial.map((m) => [m.idMovimiento, fechaHora(m.fechaHora), m.tipo, m.nombreProducto || "", m.nombreAlmacen || "", m.cantidad, m.nombreUsuario || "", m.idTransferencia || "", m.idEntrega || ""])
+      ["ID", "Fecha y hora", "Tipo", "Producto", "Almacén", "Cantidad", "Responsable", "Transferencia", "Entrega", "Orden de compra"],
+      historial.map((m) => [m.idMovimiento, fechaHora(m.fechaHora), m.tipo, m.nombreProducto || "", m.nombreAlmacen || "", m.cantidad, m.nombreUsuario || "", m.idTransferencia || "", m.idEntrega || "", m.idOrdenCompra || ""])
     );
 
   const textoBoton = { entrada: "Registrar entrada", salida: "Registrar salida", transferencia: "Registrar transferencia" }[formulario.tipo];
@@ -264,6 +264,11 @@ export default function MovementsPage() {
                                   <Icon name="entregas" size={14} />
                                 </span>
                               )}
+                              {m.idOrdenCompra && (
+                                <span title={`Compra ${numeroOrden(m.numeroOrden ?? 0)}`} style={{ color: "var(--texto-3)", display: "inline-flex" }}>
+                                  <Icon name="compras" size={14} />
+                                </span>
+                              )}
                             </span>
                           </td>
                           <td>
@@ -273,7 +278,9 @@ export default function MovementsPage() {
                                 ? `${m.idTransferencia} · ${entrada ? "hacia" : "desde"} ${m.nombreAlmacen}`
                                 : m.idEntrega
                                   ? `${entrada ? "Devolución de" : "Despacho de"} ${m.idEntrega} · ${m.nombreAlmacen}`
-                                  : m.nombreAlmacen}
+                                  : m.idOrdenCompra
+                                    ? `Compra ${numeroOrden(m.numeroOrden ?? 0)} · ${m.nombreAlmacen}`
+                                    : m.nombreAlmacen}
                             </p>
                           </td>
                           <td className="derecha num" style={{ fontWeight: 600, color: entrada ? "var(--exito-fg)" : "var(--adv-fg)" }}>

@@ -46,6 +46,7 @@ func iniciarServidor() {
 		core.NuevoServicioCatalogo[domain.Transporte](outbound.NuevoRepositorioTransporte(conexionDB), "trp"))
 	inbound.RegistrarMovimientos(enrutador, servicioMovimiento)
 	inbound.RegistrarEntregas(enrutador, servicioEntrega)
+	inbound.RegistrarCompras(enrutador, core.NuevoServicioCompra(outbound.NuevoRepositorioOrdenCompra(conexionDB), unidadDeTrabajo))
 
 	// Acceso: sesiones guardadas en la base y cuentas con rol.
 	repoUsuarios := outbound.NuevoRepositorioUsuarios(conexionDB)

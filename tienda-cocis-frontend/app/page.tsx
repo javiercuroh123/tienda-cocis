@@ -9,6 +9,8 @@ import { Alert, Button, Card, EmptyState, PageHeader, SkeletonRows, StatCard, St
 import { Icon } from "../components/icons";
 import { mensajeDeError } from "../services/api";
 import { haceCuanto, soles } from "../lib/format";
+import { useSesion } from "../components/sesion";
+import { puede } from "../lib/permisos";
 import type { Entrega, EstadoEntrega, Inventario, Movimiento, Producto } from "../types";
 
 const ESTADOS: { estado: EstadoEntrega; etiqueta: string; color: string }[] = [
@@ -28,6 +30,8 @@ function saludo() {
 const claveDia = (d: Date) => d.toLocaleDateString("en-CA");
 
 export default function DashboardPage() {
+  const { usuario } = useSesion();
+  const pideCompras = puede(usuario.rol, "compras", true);
   const [productos, setProductos] = useState<Producto[]>([]);
   const [inventario, setInventario] = useState<Inventario[]>([]);
   const [entregas, setEntregas] = useState<Entrega[]>([]);
@@ -155,11 +159,14 @@ export default function DashboardPage() {
                         {i.stockMin > i.stock ? `Faltan ${i.stockMin - i.stock}` : "En el mínimo"}
                       </td>
                       <td className="derecha nowrap">
-                        <Link href={`/movements?tipo=entrada&producto=${i.idProducto}&almacen=${i.idAlmacen}`}>
-                          <Button variant="secondary" size="sm" icon="entrada">
-                            Registrar entrada
-                          </Button>
-                        </Link>
+                        {/* La alerta es stock ≤ mínimo: se propone lo justo para quedar por encima del mínimo. */}
+                        {pideCompras && (
+                          <Link href={`/purchases?nuevo=1&producto=${encodeURIComponent(i.idProducto)}&almacen=${encodeURIComponent(i.idAlmacen)}&cantidad=${i.stockMin - i.stock + 1}`}>
+                            <Button variant="secondary" size="sm" icon="compras">
+                              Pedir
+                            </Button>
+                          </Link>
+                        )}
                       </td>
                     </tr>
                   ))}

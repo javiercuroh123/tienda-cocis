@@ -97,7 +97,9 @@ type Movimiento struct {
 	Cantidad        int       `json:"cantidad"`
 	FechaHora       time.Time `json:"fechaHora"`
 	IdTransferencia *string   `json:"idTransferencia"`
-	IdEntrega       *string   `json:"idEntrega"` // entrega que generó el movimiento (despacho o devolución)
+	IdEntrega       *string   `json:"idEntrega"`     // entrega que generó el movimiento (despacho o devolución)
+	IdOrdenCompra   *string   `json:"idOrdenCompra"` // orden de compra cuya recepción generó la entrada
+	NumeroOrden     int       `json:"numeroOrden,omitempty"`
 }
 
 // SolicitudMovimiento es la orden de entrada, salida o transferencia.

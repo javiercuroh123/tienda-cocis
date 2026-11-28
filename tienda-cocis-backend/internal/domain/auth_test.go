@@ -7,7 +7,7 @@ import (
 
 var todosLosRecursos = []Recurso{
 	RecursoUsuarios, RecursoProductos, RecursoInventario, RecursoMovimientos,
-	RecursoProveedores, RecursoAlmacenes, RecursoTransportes, RecursoEntregas,
+	RecursoProveedores, RecursoAlmacenes, RecursoTransportes, RecursoEntregas, RecursoCompras,
 }
 
 func TestPuedePorRol(t *testing.T) {
@@ -85,5 +85,14 @@ func TestValidarClave(t *testing.T) {
 	}
 	if err := ValidarClave("12345678"); err != nil {
 		t.Errorf("una clave de 8 caracteres deberia aceptarse: %v", err)
+	}
+}
+
+func TestComprasSoloAdministradorYAlmacenero(t *testing.T) {
+	if !Puede(RolAlmacenero, RecursoCompras, true) || !Puede(RolAdministrador, RecursoCompras, true) {
+		t.Error("almacenero y administrador deben poder gestionar compras")
+	}
+	if Puede(RolRepartidor, RecursoCompras, false) {
+		t.Error("el repartidor no debe ver compras")
 	}
 }

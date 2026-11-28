@@ -30,6 +30,7 @@ const (
 	RecursoAlmacenes   Recurso = "almacenes"
 	RecursoTransportes Recurso = "transportes"
 	RecursoEntregas    Recurso = "entregas"
+	RecursoCompras     Recurso = "compras"
 )
 
 // Puede indica si un rol puede leer (escribir=false) o modificar un recurso.

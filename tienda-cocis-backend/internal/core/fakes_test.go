@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"tienda-cocis-backend/internal/domain"
 	"tienda-cocis-backend/internal/ports"
 	"time"
@@ -17,10 +18,18 @@ type fakeTx struct {
 	salidas  []domain.Movimiento
 	// sinStock hace que Restar falle con conflicto para ese producto.
 	sinStock string
+	// Datos de la orden de compra que devuelve ProductosOrden.
+	almacenOrden  string
+	detallesOrden []domain.DetalleOrden
+	// falloSumar hace que Sumar falle (simula un error de la base a mitad de la recepción).
+	falloSumar bool
 }
 
 func (f *fakeTx) Sumar(p, a string, c int) error {
 	f.llamadas = append(f.llamadas, "sumar:"+a)
+	if f.falloSumar {
+		return errors.New("fallo simulado")
+	}
 	return nil
 }
 func (f *fakeTx) Restar(p, a string, c int) error {
@@ -44,6 +53,13 @@ func (f *fakeTx) ProductosEntrega(id string) (string, []domain.DetalleEntrega, e
 }
 func (f *fakeTx) SalidasEntrega(id string) ([]domain.Movimiento, error) {
 	return f.salidas, nil
+}
+func (f *fakeTx) RecibirOrden(id, idUsuario string, ahora time.Time) error {
+	f.llamadas = append(f.llamadas, "recibir")
+	return nil
+}
+func (f *fakeTx) ProductosOrden(id string) (string, []domain.DetalleOrden, error) {
+	return f.almacenOrden, f.detallesOrden, nil
 }
 
 // fakeUoW ejecuta el trabajo y, como la real, informa el error (la reversión la simula
@@ -84,6 +100,42 @@ func (r *fakeRepoEntrega) ReemplazarDetalles(id, idAlmacen string, d []domain.De
 func (r *fakeRepoEntrega) CambiarEstado(id string, desde, hacia domain.EstadoEntrega, idTransporte *string) error {
 	r.cambiosSinTx = append(r.cambiosSinTx, string(hacia))
 	r.entrega.Estado = hacia
+	return nil
+}
+
+// fakeRepoOrden guarda una sola orden de compra en memoria.
+type fakeRepoOrden struct {
+	orden        domain.OrdenCompra
+	cambiosSinTx []string
+}
+
+func (r *fakeRepoOrden) ListarOrdenes() ([]domain.OrdenCompra, error) {
+	return []domain.OrdenCompra{r.orden}, nil
+}
+func (r *fakeRepoOrden) BuscarOrden(id string) (*domain.OrdenCompra, error) {
+	o := r.orden
+	return &o, nil
+}
+func (r *fakeRepoOrden) GuardarOrden(o domain.OrdenCompra) error {
+	r.orden = o
+	return nil
+}
+func (r *fakeRepoOrden) ModificarBorrador(o domain.OrdenCompra) error {
+	if r.orden.Estado != domain.OrdenBorrador {
+		return domain.Conflicto("solo se puede editar una orden en borrador")
+	}
+	r.orden.Detalles = o.Detalles
+	return nil
+}
+func (r *fakeRepoOrden) BorrarBorrador(id string) error {
+	if r.orden.Estado != domain.OrdenBorrador {
+		return domain.Conflicto("solo se puede eliminar una orden en borrador")
+	}
+	return nil
+}
+func (r *fakeRepoOrden) CambiarEstadoOrden(id string, desde, hacia domain.EstadoOrden) error {
+	r.cambiosSinTx = append(r.cambiosSinTx, string(hacia))
+	r.orden.Estado = hacia
 	return nil
 }
 

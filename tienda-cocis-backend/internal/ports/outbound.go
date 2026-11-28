@@ -50,11 +50,21 @@ type EntregaTx interface {
 	SalidasEntrega(idEntrega string) ([]domain.Movimiento, error)
 }
 
-// Transaccion es lo que la Unit of Work entrega al trabajo: inventario y entregas
-// comparten la misma sql.Tx.
+// CompraTx agrupa las operaciones de órdenes de compra que se confirman junto con el stock.
+type CompraTx interface {
+	// RecibirOrden pasa la orden de enviada a recibida y guarda quién y cuándo la recibió;
+	// bloquea la orden hasta el final de la transacción. Conflicto si ya no estaba enviada.
+	RecibirOrden(idOrden, idUsuario string, ahora time.Time) error
+	// ProductosOrden lee el almacén de destino y las líneas dentro de la transacción.
+	ProductosOrden(idOrden string) (idAlmacen string, detalles []domain.DetalleOrden, err error)
+}
+
+// Transaccion es lo que la Unit of Work entrega al trabajo: inventario, entregas y
+// órdenes de compra comparten la misma sql.Tx.
 type Transaccion interface {
 	InventarioTx
 	EntregaTx
+	CompraTx
 }
 
 // UnitOfWork ejecuta el trabajo en una transacción: confirma si no hay error y revierte si lo hay.
@@ -75,6 +85,21 @@ type DeliveryRepository interface {
 	ReemplazarDetalles(idEntrega, idAlmacen string, detalles []domain.DetalleEntrega, estados []domain.EstadoEntrega) error
 	// CambiarEstado actualiza solo si el estado almacenado sigue siendo "desde".
 	CambiarEstado(idEntrega string, desde, hacia domain.EstadoEntrega, idTransporte *string) error
+}
+
+// OrdenCompraRepository guarda las órdenes de compra. La recepción no pasa por aquí:
+// se hace con CompraTx dentro de la Unit of Work.
+type OrdenCompraRepository interface {
+	ListarOrdenes() ([]domain.OrdenCompra, error) // la más reciente primero, con sus líneas
+	BuscarOrden(idOrden string) (*domain.OrdenCompra, error)
+	GuardarOrden(orden domain.OrdenCompra) error // cabecera y líneas; el número lo pone la base
+	// ModificarBorrador reemplaza cabecera y líneas solo si la orden sigue en borrador.
+	ModificarBorrador(orden domain.OrdenCompra) error
+	// BorrarBorrador elimina la orden solo si sigue en borrador.
+	BorrarBorrador(idOrden string) error
+	// CambiarEstadoOrden actualiza solo si el estado almacenado sigue siendo "desde".
+	// Rechaza "recibida", que solo ocurre con CompraTx.
+	CambiarEstadoOrden(idOrden string, desde, hacia domain.EstadoOrden) error
 }
 
 // UsuarioRepository guarda las cuentas de acceso. Solo BuscarPorCorreo devuelve ClaveHash.

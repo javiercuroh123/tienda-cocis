@@ -33,6 +33,7 @@ var recursos = []struct {
 	{"/api/warehouses", domain.RecursoAlmacenes},
 	{"/api/transports", domain.RecursoTransportes},
 	{"/api/deliveries", domain.RecursoEntregas},
+	{"/api/purchase-orders", domain.RecursoCompras},
 	{"/api/users", domain.RecursoUsuarios},
 }
 

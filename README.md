@@ -14,7 +14,8 @@ Aplicación web Full Stack para la gestión de **productos**, **inventario por a
 │   └── migrations/
 │       ├── 001_logistica.sql        # Migración versionada al modelo logístico
 │       ├── 002_entregas_stock.sql   # Almacén de origen en entregas; movimientos vinculados a la entrega
-│       └── 003_usuarios_acceso.sql  # Rol, contraseña y estado de cada usuario; tabla de sesiones
+│       ├── 003_usuarios_acceso.sql  # Rol, contraseña y estado de cada usuario; tabla de sesiones
+│       └── 004_ordenes_compra.sql   # Órdenes de compra a proveedores; movimientos vinculados a la orden
 ├── deploy/                          # Guía de EC2, Caddyfile y scripts de instalación
 ├── docs/
 │   ├── diagrama-clases.md           # Diagramas de clases (Mermaid + PNG/SVG)
@@ -50,10 +51,12 @@ Todas las claves son `VARCHAR(64)` con prefijo (`prod-…`, `alm-…`), igual qu
 | `producto_proveedor` | idProducto, idProveedor | PK compuesta; se borra en cascada con el producto o proveedor |
 | `almacenes` | idAlmacen, nombre, direccion | Nombre único |
 | `inventario` | idInventorio, idProducto, idAlmacen, cantidad, stockMin | **Una fila por producto y almacén**; `cantidad >= 0` |
-| `movimientos` | idMovimiento, idProducto, idAlmacen, idUsuario, tipo, cantidad, fechaHora, idTransferencia, idEntrega | `tipo` entrada/salida; `cantidad > 0`; una transferencia = salida + entrada con el mismo `idTransferencia`; `idEntrega` marca las salidas del despacho y las entradas de una devolución |
+| `movimientos` | idMovimiento, idProducto, idAlmacen, idUsuario, tipo, cantidad, fechaHora, idTransferencia, idEntrega, idOrdenCompra | `tipo` entrada/salida; `cantidad > 0`; una transferencia = salida + entrada con el mismo `idTransferencia`; `idEntrega` marca las salidas del despacho y las entradas de una devolución; `idOrdenCompra` marca las entradas de una recepción de compra |
 | `transportes` | idTransporte, placa, conductor, tipo | Placa única; tipo camion/furgoneta/moto |
 | `entregas` | idEntrega, idTransporte (opcional), idAlmacen, destinatario, direccion, fecha, estado | Estado pendiente/asignada/en_transito/entregada/cancelada; transporte obligatorio salvo en pendiente o cancelada; `idAlmacen` es el almacén de origen |
 | `detalle_entrega` | idEntrega, idProducto, cantidad | `cantidad > 0`; un producto por entrega |
+| `ordenes_compra` | idOrden, numero, idProveedor, idAlmacen, estado, fechaCreacion, fechaEsperada, nota, idUsuario, fechaRecepcion, idUsuarioRecepcion | Estado borrador/enviada/recibida/cancelada; `numero` correlativo (OC-0001); `idAlmacen` es el almacén de destino; `fechaRecepcion` solo en recibida |
+| `detalle_orden_compra` | idOrden, idProducto, cantidad, precioCompra | `cantidad > 0`; `precioCompra` NUMERIC(12,2) ≥ 0; un producto por orden |
 | `almacen` | (tabla original) | **Se conserva intacta como respaldo** de los datos de origen |
 
 Las claves foráneas usan `RESTRICT`: eliminar un registro en uso devuelve **409** con el motivo, y la interfaz lo muestra.
@@ -67,11 +70,12 @@ Las claves foráneas usan `RESTRICT`: eliminar un registro en uso devuelve **409
   | Rol | Puede |
   |---|---|
   | Administrador | Todo, incluido gestionar usuarios y roles |
-  | Almacenero | Productos, inventario, movimientos, proveedores, almacenes, transportes y entregas (crear, editar, asignar, despachar y devolver) |
+  | Almacenero | Productos, inventario, movimientos, proveedores, almacenes, transportes, órdenes de compra y entregas (crear, editar, asignar, despachar y devolver) |
   | Repartidor | Ver las entregas y marcarlas como *Entregada* |
 
   Siempre queda al menos un administrador activo, y nadie puede desactivarse ni eliminarse a sí mismo. Un usuario con movimientos no se puede borrar: se desactiva.
 - **Despacho y stock (migración 002).** Cada entrega tiene un **almacén de origen**. Al pasar a *En tránsito* se registra una salida por producto (vinculada con `idEntrega`) en la misma transacción que el cambio de estado: si falta stock de cualquier producto, no cambia nada y la API responde 409 indicando cuál. Cancelar una entrega *En tránsito* (devolución) reingresa exactamente esas salidas. Cancelar antes de despachar no toca el stock. Las entregas despachadas antes de la migración no tienen salidas vinculadas, así que cancelarlas tampoco altera el stock. El **responsable** de ambas es el usuario de la sesión.
+- **Órdenes de compra (migración 004).** Una orden tiene proveedor, almacén de destino y líneas con precio de compra (`NUMERIC(12,2)`; no cambia el precio del producto). Solo pasar a *Recibida* mueve stock: entra exactamente lo pedido (sin la bonificación por volumen), en la misma transacción que el cambio de estado. Cancelar una orden enviada no toca el stock porque nunca entró nada. El repartidor no ve las compras.
 - **Cantidades.** Solo cambian mediante entradas, salidas y transferencias. `PUT /api/inventory/{id}` edita únicamente `stockMin`.
 
 ---
@@ -107,6 +111,8 @@ Formato JSON; los errores tienen la forma `{"error": "mensaje"}` con código 400
 | `POST /api/movements` | `{tipo: entrada\|salida\|transferencia, idProducto, idAlmacen, idAlmacenDestino?, cantidad, estrategia?}`. El responsable es el usuario de la sesión |
 | `GET/POST /api/deliveries` | Listar y crear `{destinatario, direccion, fecha, idAlmacen, detalles:[{idProducto, cantidad}]}`. Cada detalle devuelve `disponible` (stock en el almacén de origen) |
 | `PUT /api/deliveries/{id}/items` | `{idAlmacen?, detalles}`: reemplazar productos y, opcionalmente, el almacén de origen (solo en pendiente o asignada) |
+| `GET/POST /api/purchase-orders`, `GET/PUT/DELETE /api/purchase-orders/{id}` | Órdenes de compra. Crear y editar `{idProveedor, idAlmacen, fechaEsperada?, nota?, detalles:[{idProducto, cantidad, precioCompra}]}`; editar y eliminar solo en borrador (si no, 409). Cada orden devuelve `numero`, subtotales y `total`. El creador es el usuario de la sesión |
+| `POST /api/purchase-orders/{id}/estado` | `{estado}`: borrador → enviada → recibida, o cancelada desde borrador o enviada. Recibir suma cada línea al almacén de destino y registra entradas con `idOrdenCompra`, en una sola transacción y a nombre del usuario de la sesión; recibir dos veces da 409 |
 | `POST /api/deliveries/{id}/estado` | `{estado, idTransporte?}`. Asignar requiere vehículo. Despachar (`en_transito`) y cancelar en ruta mueven stock a nombre del usuario de la sesión. El repartidor solo puede pedir `entregada` |
 
 ---
@@ -116,7 +122,7 @@ Formato JSON; los errores tienen la forma `{"error": "mensaje"}` con código 400
 Requisitos: Docker, Go 1.26 o superior y Node 22 o superior.
 
 ```bash
-# 1. PostgreSQL 17. En un volumen vacío ejecuta db/init.sql y luego 001_logistica.sql
+# 1. PostgreSQL 17. En un volumen vacío ejecuta db/init.sql y luego las migraciones montadas
 docker compose up -d
 
 # 2. Backend (http://localhost:8080). La primera vez, la contraseña del administrador
@@ -166,7 +172,13 @@ Después, `003_usuarios_acceso.sql` (exige 002; convierte a `usr-admin` en admin
 docker exec -i tienda-cocis-db psql -v ON_ERROR_STOP=1 -U cocis -d tiendacocis < db/migrations/003_usuarios_acceso.sql
 ```
 
-Para nuevas migraciones, agrega `db/migrations/004_….sql` siguiendo el mismo patrón (`schema_migraciones` y `\if`) y móntalo en Compose después del 003.
+Después, `004_ordenes_compra.sql` (exige 003; solo crea tablas y una columna, no modifica datos):
+
+```bash
+docker exec -i tienda-cocis-db psql -v ON_ERROR_STOP=1 -U cocis -d tiendacocis < db/migrations/004_ordenes_compra.sql
+```
+
+Para nuevas migraciones, agrega `db/migrations/005_….sql` siguiendo el mismo patrón (`schema_migraciones` y `\if`) y móntalo en Compose después del 004.
 
 ## 7. Pruebas
 
@@ -182,7 +194,8 @@ docker run -d --name cocis-test -e POSTGRES_USER=cocis -e POSTGRES_PASSWORD=coci
   -v "$PWD/db/init.sql:/docker-entrypoint-initdb.d/000_init.sql:ro" \
   -v "$PWD/db/migrations/001_logistica.sql:/docker-entrypoint-initdb.d/001_logistica.sql:ro" \
   -v "$PWD/db/migrations/002_entregas_stock.sql:/docker-entrypoint-initdb.d/002_entregas_stock.sql:ro" \
-  -v "$PWD/db/migrations/003_usuarios_acceso.sql:/docker-entrypoint-initdb.d/003_usuarios_acceso.sql:ro" postgres:17-alpine
+  -v "$PWD/db/migrations/003_usuarios_acceso.sql:/docker-entrypoint-initdb.d/003_usuarios_acceso.sql:ro" \
+  -v "$PWD/db/migrations/004_ordenes_compra.sql:/docker-entrypoint-initdb.d/004_ordenes_compra.sql:ro" postgres:17-alpine
 cd tienda-cocis-backend
 TEST_DATABASE_URL="postgres://cocis:cocis123@localhost:55432/tiendacocis?sslmode=disable" go test -count=1 ./...
 docker rm -f cocis-test
@@ -203,6 +216,8 @@ sudo docker compose --env-file .env.ec2 -f compose.ec2.yaml exec -T db pg_dump -
 sudo docker compose --env-file .env.ec2 -f compose.ec2.yaml up -d db
 sudo docker compose --env-file .env.ec2 -f compose.ec2.yaml exec -T db psql -v ON_ERROR_STOP=1 -U cocis -d tiendacocis -f /migraciones/001_logistica.sql
 sudo docker compose --env-file .env.ec2 -f compose.ec2.yaml exec -T db psql -v ON_ERROR_STOP=1 -U cocis -d tiendacocis -f /migraciones/002_entregas_stock.sql
+sudo docker compose --env-file .env.ec2 -f compose.ec2.yaml exec -T db psql -v ON_ERROR_STOP=1 -U cocis -d tiendacocis -f /migraciones/003_usuarios_acceso.sql
+sudo docker compose --env-file .env.ec2 -f compose.ec2.yaml exec -T db psql -v ON_ERROR_STOP=1 -U cocis -d tiendacocis -f /migraciones/004_ordenes_compra.sql
 sudo docker compose --env-file .env.ec2 -f compose.ec2.yaml up -d --build --wait --wait-timeout 180
 ```
 

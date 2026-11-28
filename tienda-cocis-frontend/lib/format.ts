@@ -79,3 +79,8 @@ export function descargarCSV(nombreArchivo: string, encabezados: string[], filas
   enlace.click();
   URL.revokeObjectURL(url);
 }
+
+/** Número visible de una orden de compra: 3 -> "OC-0003". */
+export function numeroOrden(n: number): string {
+  return "OC-" + String(n).padStart(4, "0");
+}

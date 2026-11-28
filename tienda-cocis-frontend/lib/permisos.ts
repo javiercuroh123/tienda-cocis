@@ -9,7 +9,8 @@ export type Recurso =
   | "proveedores"
   | "almacenes"
   | "transportes"
-  | "entregas";
+  | "entregas"
+  | "compras";
 
 export function puede(rol: Rol, recurso: Recurso, escribir: boolean): boolean {
   if (rol === "administrador") return true;
@@ -28,6 +29,7 @@ const RECURSO_DE_RUTA: [string, Recurso][] = [
   ["/warehouses", "almacenes"],
   ["/transports", "transportes"],
   ["/deliveries", "entregas"],
+  ["/purchases", "compras"],
   ["/users", "usuarios"],
 ];
 

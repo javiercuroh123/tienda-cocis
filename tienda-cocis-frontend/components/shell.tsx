@@ -8,15 +8,16 @@ import { Alert, Avatar, Button, EmptyState, Input, Modal, SkeletonRows, ToastPro
 import { SesionProvider, useSesion } from "./sesion";
 import { obtenerInventario } from "../services/inventoryService";
 import { obtenerEntregas } from "../services/logisticsService";
+import { obtenerOrdenes } from "../services/purchaseService";
 import { cambiarClave } from "../services/authService";
 import { mensajeDeError } from "../services/api";
-import { NOMBRE_ROL, inicioDe, puedeVerRuta } from "../lib/permisos";
+import { NOMBRE_ROL, inicioDe, puede, puedeVerRuta } from "../lib/permisos";
 
 interface ItemMenu {
   ruta: string;
   texto: string;
   icono: NombreIcono;
-  contador?: "stockBajo" | "entregasPendientes";
+  contador?: "stockBajo" | "entregasPendientes" | "ordenesPorRecibir";
 }
 
 const GRUPOS: { titulo: string; items: ItemMenu[] }[] = [
@@ -32,6 +33,7 @@ const GRUPOS: { titulo: string; items: ItemMenu[] }[] = [
   {
     titulo: "Logística",
     items: [
+      { ruta: "/purchases", texto: "Compras", icono: "compras", contador: "ordenesPorRecibir" },
       { ruta: "/deliveries", texto: "Entregas", icono: "entregas", contador: "entregasPendientes" },
       { ruta: "/transports", texto: "Transportes", icono: "camion" },
     ],
@@ -55,11 +57,12 @@ function itemActual(ruta: string) {
 interface Resumen {
   stockBajo: number;
   entregasPendientes: number;
+  ordenesPorRecibir: number;
   conectado: boolean | null;
   recargar: () => void;
 }
 
-const ContextoResumen = createContext<Resumen>({ stockBajo: 0, entregasPendientes: 0, conectado: null, recargar: () => {} });
+const ContextoResumen = createContext<Resumen>({ stockBajo: 0, entregasPendientes: 0, ordenesPorRecibir: 0, conectado: null, recargar: () => {} });
 
 /** Contadores del menú: registros con stock ≤ mínimo y entregas pendientes. Las páginas llaman a recargar() tras cambiar datos. */
 export function useResumen() {
@@ -202,9 +205,10 @@ function Marco({ children }: { children: ReactNode }) {
   const { usuario } = useSesion();
   const rol = usuario.rol;
   const veInventario = puedeVerRuta(rol, "/inventory");
+  const veCompras = puede(rol, "compras", false);
   const permitida = puedeVerRuta(rol, ruta);
   const [menuAbierto, setMenuAbierto] = useState(false);
-  const [resumen, setResumen] = useState({ stockBajo: 0, entregasPendientes: 0, conectado: null as boolean | null });
+  const [resumen, setResumen] = useState({ stockBajo: 0, entregasPendientes: 0, ordenesPorRecibir: 0, conectado: null as boolean | null });
 
   // El repartidor no tiene Inicio: va directo a sus entregas.
   useEffect(() => {
@@ -212,17 +216,22 @@ function Marco({ children }: { children: ReactNode }) {
   }, [ruta, permitida, rol, router]);
 
   const recargar = useCallback(() => {
-    // El contador de stock bajo solo se pide si el rol puede ver el inventario.
-    Promise.all([veInventario ? obtenerInventario("estandar") : Promise.resolve(null), obtenerEntregas()])
-      .then(([inv, ent]) =>
+    // Los contadores de stock bajo y de compras solo se piden si el rol puede ver esas páginas.
+    Promise.all([
+      veInventario ? obtenerInventario("estandar") : Promise.resolve(null),
+      obtenerEntregas(),
+      veCompras ? obtenerOrdenes() : Promise.resolve(null),
+    ])
+      .then(([inv, ent, ord]) =>
         setResumen({
           stockBajo: (inv || []).filter((i) => i.stock <= i.stockMin).length,
           entregasPendientes: ent.filter((e) => e.estado === "pendiente").length,
+          ordenesPorRecibir: (ord || []).filter((o) => o.estado === "enviada").length,
           conectado: true,
         })
       )
       .catch(() => setResumen((r) => ({ ...r, conectado: false })));
-  }, [veInventario]);
+  }, [veInventario, veCompras]);
 
   useEffect(() => {
     recargar();
@@ -231,7 +240,7 @@ function Marco({ children }: { children: ReactNode }) {
 
   const grupos = GRUPOS.map((g) => ({ ...g, items: g.items.filter((i) => puedeVerRuta(rol, i.ruta)) })).filter((g) => g.items.length > 0);
   const actual = itemActual(ruta);
-  const subpagina = ruta.endsWith("/create") ? "Nuevo" : null;
+  const subpagina = ruta.endsWith("/create") ? "Nuevo" : ruta.endsWith("/imprimir") ? "Imprimir" : null;
 
   return (
     <ContextoResumen.Provider value={{ ...resumen, recargar }}>
