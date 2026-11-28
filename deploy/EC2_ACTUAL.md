@@ -12,8 +12,11 @@ La aplicación está publicada con HTTPS en:
 
 Se puede acceder desde cualquier dispositivo con conexión a Internet.
 No depende de que tu computadora esté encendida. La instancia EC2 debe
-permanecer encendida para que funcione. El navegador solicita usuario y
-contraseña antes de permitir el acceso a las páginas y a la API.
+permanecer encendida para que funcione. La aplicación muestra su propia
+página de inicio de sesión: cada persona entra con su correo y contraseña, y
+lo que puede hacer depende de su rol (administrador, almacenero o repartidor).
+La página de login es visible para quien tenga la URL; los datos y la API
+exigen una sesión iniciada.
 
 En PowerShell, desde la carpeta del proyecto, también puedes abrirla con:
 
@@ -21,20 +24,25 @@ En PowerShell, desde la carpeta del proyecto, también puedes abrirla con:
 .\deploy\Abrir-TiendaCocis.ps1
 ```
 
-El usuario es `seminario`. La contraseña generada está en
-`.deploy-test/demo-password.txt`, excluida de Git y del paquete de despliegue.
+La primera cuenta es `admin@tiendacocis.local`. Su contraseña inicial está en
+`.deploy-test/admin-password.txt`, excluida de Git y del paquete de despliegue.
+Después de entrar, cámbiala desde el menú de usuario y crea las demás cuentas
+en *Usuarios*. (`demo-password.txt` era la contraseña de Caddy de la versión
+anterior y ya no se usa.)
 
 La clave privada está en `.deploy-test/tienda-cocis-local.pem` y pertenece a
 tu usuario de Windows. Conserva ese archivo y una copia privada segura:
 es la clave del par `tienda-cocis-local` importado a EC2. No borres la carpeta
 `.deploy-test` mientras contenga la clave y tus datos de acceso.
 
-El grupo de seguridad permite SSH únicamente desde `38.250.155.67/32`, y TCP
+El grupo de seguridad permite SSH únicamente desde `38.250.155.74/32`, y TCP
 80 y 443 desde Internet. HTTP redirige a HTTPS. Si cambia tu IP de conexión,
 habrá que actualizar el origen de SSH para administrar la instancia.
 PostgreSQL, Go y Next.js se mantienen dentro de la red de contenedores.
 
-En `.env.ec2` del servidor se aplicaron estos valores públicos:
+En `.env.ec2` del servidor se aplicaron estos valores públicos (además de
+`ADMIN_PASSWORD_INICIAL`, que solo se usa mientras ningún administrador tenga
+contraseña):
 
 ```dotenv
 SITE_ADDRESS=tienda-cocis.18-189-6-193.sslip.io

@@ -18,10 +18,15 @@ func RegistrarMovimientos(mux *http.ServeMux, servicio ports.MovementService) {
 		responderJSON(w, http.StatusOK, lista)
 	})
 	mux.HandleFunc("POST /api/movements", func(w http.ResponseWriter, r *http.Request) {
+		usuario, ok := usuarioODenegar(w, r)
+		if !ok {
+			return
+		}
 		var solicitud domain.SolicitudMovimiento
 		if !decodificar(w, r, &solicitud) {
 			return
 		}
+		solicitud.IdUsuario = usuario.IdUsuario // el responsable es quien inició sesión
 		movimientos, err := servicio.Registrar(solicitud)
 		if err != nil {
 			responderErrorDe(w, err, http.StatusInternalServerError)
@@ -31,13 +36,9 @@ func RegistrarMovimientos(mux *http.ServeMux, servicio ports.MovementService) {
 	})
 }
 
-type solicitudEstado struct {
-	Estado       domain.EstadoEntrega `json:"estado"`
-	IdTransporte string               `json:"idTransporte"`
-}
-
 type solicitudDetalles struct {
-	Detalles []domain.DetalleEntrega `json:"detalles"`
+	IdAlmacen string                  `json:"idAlmacen"` // opcional: cambia el almacén de origen
+	Detalles  []domain.DetalleEntrega `json:"detalles"`
 }
 
 // RegistrarEntregas expone la creación, edición de productos y cambios de estado de entregas.
@@ -67,15 +68,24 @@ func RegistrarEntregas(mux *http.ServeMux, servicio ports.DeliveryService) {
 		if !decodificar(w, r, &entrada) {
 			return
 		}
-		entrega, err := servicio.ActualizarDetalles(r.PathValue("id"), entrada.Detalles)
+		entrega, err := servicio.ActualizarDetalles(r.PathValue("id"), entrada.IdAlmacen, entrada.Detalles)
 		responder(w, entrega, err, http.StatusOK)
 	})
 	mux.HandleFunc("POST /api/deliveries/{id}/estado", func(w http.ResponseWriter, r *http.Request) {
-		var entrada solicitudEstado
+		usuario, ok := usuarioODenegar(w, r)
+		if !ok {
+			return
+		}
+		var entrada domain.SolicitudEstado
 		if !decodificar(w, r, &entrada) {
 			return
 		}
-		entrega, err := servicio.CambiarEstado(r.PathValue("id"), entrada.Estado, entrada.IdTransporte)
+		if !domain.PuedeCambiarEstado(usuario.Rol, entrada.Estado) {
+			responderError(w, http.StatusForbidden, "no tienes permiso para esta acción")
+			return
+		}
+		entrada.IdUsuario = usuario.IdUsuario // el responsable es quien inició sesión
+		entrega, err := servicio.CambiarEstado(r.PathValue("id"), entrada)
 		responder(w, entrega, err, http.StatusOK)
 	})
 }

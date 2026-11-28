@@ -5,19 +5,19 @@ import { Alert, Badge, Button, Card, EmptyState, Input, PageHeader, Pagination, 
 import { Icon } from "../../components/icons";
 import { useResumen } from "../../components/shell";
 import { mensajeDeError } from "../../services/api";
-import { almacenService, usuarioService } from "../../services/catalogService";
+import { almacenService } from "../../services/catalogService";
+import { useSesion } from "../../components/sesion";
 import { obtenerInventario } from "../../services/inventoryService";
 import { obtenerMovimientos, registrarMovimiento } from "../../services/logisticsService";
 import { obtenerProductos } from "../../services/productService";
 import { descargarCSV, diaCorto, fechaHora, hora } from "../../lib/format";
-import type { Almacen, Estrategia, Inventario, Movimiento, MovimientoEntrada, Producto, TipoMovimiento, Usuario } from "../../types";
+import type { Almacen, Estrategia, Inventario, Movimiento, MovimientoEntrada, Producto, TipoMovimiento } from "../../types";
 
 const vacio: MovimientoEntrada = {
   tipo: "entrada",
   idProducto: "",
   idAlmacen: "",
   idAlmacenDestino: "",
-  idUsuario: "",
   cantidad: 1,
   estrategia: "estandar",
 };
@@ -33,7 +33,7 @@ export default function MovementsPage() {
   const { recargar } = useResumen();
   const [productos, setProductos] = useState<Producto[]>([]);
   const [almacenes, setAlmacenes] = useState<Almacen[]>([]);
-  const [usuarios, setUsuarios] = useState<Usuario[]>([]);
+  const { usuario } = useSesion();
   const [inventario, setInventario] = useState<Inventario[]>([]);
   const [historial, setHistorial] = useState<Movimiento[]>([]);
   const [filtro, setFiltro] = useState({ idProducto: "", idAlmacen: "" });
@@ -61,11 +61,9 @@ export default function MovementsPage() {
     }));
     (async () => {
       try {
-        const [prods, alms, usrs] = await Promise.all([obtenerProductos(), almacenService.listar(), usuarioService.listar()]);
+        const [prods, alms] = await Promise.all([obtenerProductos(), almacenService.listar()]);
         setProductos(prods || []);
         setAlmacenes(alms);
-        setUsuarios(usrs);
-        setFormulario((f) => ({ ...f, idUsuario: f.idUsuario || usrs[0]?.idUsuario || "" }));
       } catch (err) {
         setError(mensajeDeError(err));
       }
@@ -99,7 +97,7 @@ export default function MovementsPage() {
       const producto = productos.find((p) => p.idProducto === formulario.idProducto)?.nombreProducto || "";
       const titulo = { entrada: "Entrada registrada", salida: "Salida registrada", transferencia: "Transferencia registrada" }[formulario.tipo];
       toast({ titulo, descripcion: `${unidades} uds · ${producto}` });
-      setFormulario({ ...vacio, tipo: formulario.tipo, idUsuario: formulario.idUsuario });
+      setFormulario({ ...vacio, tipo: formulario.tipo });
       await cargarHistorial();
       recargar();
     } catch (err) {
@@ -118,8 +116,8 @@ export default function MovementsPage() {
   const exportar = () =>
     descargarCSV(
       "movimientos.csv",
-      ["ID", "Fecha y hora", "Tipo", "Producto", "Almacén", "Cantidad", "Responsable", "Transferencia"],
-      historial.map((m) => [m.idMovimiento, fechaHora(m.fechaHora), m.tipo, m.nombreProducto || "", m.nombreAlmacen || "", m.cantidad, m.nombreUsuario || "", m.idTransferencia || ""])
+      ["ID", "Fecha y hora", "Tipo", "Producto", "Almacén", "Cantidad", "Responsable", "Transferencia", "Entrega"],
+      historial.map((m) => [m.idMovimiento, fechaHora(m.fechaHora), m.tipo, m.nombreProducto || "", m.nombreAlmacen || "", m.cantidad, m.nombreUsuario || "", m.idTransferencia || "", m.idEntrega || ""])
     );
 
   const textoBoton = { entrada: "Registrar entrada", salida: "Registrar salida", transferencia: "Registrar transferencia" }[formulario.tipo];
@@ -191,14 +189,10 @@ export default function MovementsPage() {
                 <option value="liquidacion">Liquidación (sin bonificación)</option>
               </Select>
             )}
-            <Select id="idUsuario" label="Responsable" value={formulario.idUsuario} onChange={(e) => cambiar("idUsuario", e.target.value)} required>
-              <option value="">Seleccione…</option>
-              {usuarios.map((u) => (
-                <option key={u.idUsuario} value={u.idUsuario}>
-                  {u.nombre}
-                </option>
-              ))}
-            </Select>
+            <p className="field-help" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <Icon name="usuarios" size={14} />
+              Se registrará a nombre de <strong>{usuario.nombre}</strong>
+            </p>
             {formulario.tipo === "transferencia" && formulario.idAlmacen && formulario.idAlmacenDestino && (
               <Alert tone="info" title="Se crearán dos movimientos vinculados">
                 Salida de {formulario.cantidad} uds en {nombreAlmacen(formulario.idAlmacen)} y entrada en {nombreAlmacen(formulario.idAlmacenDestino)}.
@@ -265,11 +259,22 @@ export default function MovementsPage() {
                                   <Icon name="enlace" size={14} />
                                 </span>
                               )}
+                              {m.idEntrega && (
+                                <span title={`Entrega ${m.idEntrega}`} style={{ color: "var(--texto-3)", display: "inline-flex" }}>
+                                  <Icon name="entregas" size={14} />
+                                </span>
+                              )}
                             </span>
                           </td>
                           <td>
                             <p className="cell-main">{m.nombreProducto}</p>
-                            <p className="cell-sub">{m.idTransferencia ? `${m.idTransferencia} · ${entrada ? "hacia" : "desde"} ${m.nombreAlmacen}` : m.nombreAlmacen}</p>
+                            <p className="cell-sub">
+                              {m.idTransferencia
+                                ? `${m.idTransferencia} · ${entrada ? "hacia" : "desde"} ${m.nombreAlmacen}`
+                                : m.idEntrega
+                                  ? `${entrada ? "Devolución de" : "Despacho de"} ${m.idEntrega} · ${m.nombreAlmacen}`
+                                  : m.nombreAlmacen}
+                            </p>
                           </td>
                           <td className="derecha num" style={{ fontWeight: 600, color: entrada ? "var(--exito-fg)" : "var(--adv-fg)" }}>
                             {entrada ? "+" : "−"}

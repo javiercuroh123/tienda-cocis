@@ -17,6 +17,8 @@ func responderErrorDe(w http.ResponseWriter, err error, codigoPorDefecto int) {
 			domain.ErrorValidacion:   http.StatusBadRequest,
 			domain.ErrorNoEncontrado: http.StatusNotFound,
 			domain.ErrorConflicto:    http.StatusConflict,
+			domain.ErrorNoAutorizado: http.StatusUnauthorized,
+			domain.ErrorProhibido:    http.StatusForbidden,
 		}[negocio.Tipo]
 		responderError(w, codigo, negocio.Mensaje)
 		return

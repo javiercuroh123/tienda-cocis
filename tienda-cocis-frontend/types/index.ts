@@ -38,10 +38,16 @@ export interface InventarioEntrada {
 
 // ---- Módulo logístico ----
 
+export type Rol = "administrador" | "almacenero" | "repartidor";
+
+/** Cuenta de acceso. "clave" solo se envía al crear (contraseña inicial). */
 export interface Usuario {
   idUsuario: string;
   nombre: string;
   correo: string;
+  rol: Rol;
+  activo: boolean;
+  clave?: string;
 }
 
 export interface Proveedor {
@@ -81,6 +87,8 @@ export interface Movimiento {
   cantidad: number;
   fechaHora: string;
   idTransferencia: string | null;
+  /** Entrega que generó el movimiento (despacho o devolución); null si se registró a mano. */
+  idEntrega: string | null;
 }
 
 /** domain.SolicitudMovimiento */
@@ -89,7 +97,6 @@ export interface MovimientoEntrada {
   idProducto: string;
   idAlmacen: string;
   idAlmacenDestino?: string;
-  idUsuario: string;
   cantidad: number;
   estrategia?: Estrategia;
 }
@@ -100,12 +107,17 @@ export interface DetalleEntrega {
   idProducto: string;
   nombreProducto?: string;
   cantidad: number;
+  /** Stock actual en el almacén de la entrega (solo lectura, lo calcula el backend). */
+  disponible?: number;
 }
 
 export interface Entrega {
   idEntrega: string;
   idTransporte: string | null;
   placa?: string;
+  /** Almacén de origen: al despachar se descuenta de aquí. */
+  idAlmacen: string;
+  nombreAlmacen?: string;
   destinatario: string;
   direccion: string;
   /** AAAA-MM-DD */
@@ -116,4 +128,10 @@ export interface Entrega {
   detalles: DetalleEntrega[];
 }
 
-export type EntregaEntrada = Pick<Entrega, "destinatario" | "direccion" | "fecha" | "detalles">;
+export type EntregaEntrada = Pick<Entrega, "destinatario" | "direccion" | "fecha" | "idAlmacen" | "detalles">;
+
+/** domain.SolicitudEstado: idTransporte al asignar. El responsable lo pone el servidor (usuario de la sesión). */
+export interface SolicitudEstado {
+  estado: EstadoEntrega;
+  idTransporte?: string;
+}

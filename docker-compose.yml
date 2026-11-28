@@ -16,6 +16,8 @@ services:
       # Un volumen ya inicializado NO ejecuta estos archivos (ver README).
       - ./db/init.sql:/docker-entrypoint-initdb.d/000_init.sql:ro
       - ./db/migrations/001_logistica.sql:/docker-entrypoint-initdb.d/001_logistica.sql:ro
+      - ./db/migrations/002_entregas_stock.sql:/docker-entrypoint-initdb.d/002_entregas_stock.sql:ro
+      - ./db/migrations/003_usuarios_acceso.sql:/docker-entrypoint-initdb.d/003_usuarios_acceso.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-cocis} -d $${POSTGRES_DB:-tiendacocis}"]
       interval: 3s

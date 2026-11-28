@@ -19,10 +19,11 @@ func NuevoRepositorioEntrega(db *DatabaseConnection) ports.DeliveryRepository {
 func (r *RepositorioEntrega) consultar(idEntrega string) ([]domain.Entrega, error) {
 	con := r.db.ObtenerConexion()
 	filas, err := con.Query(`
-		SELECT e."idEntrega", e."idTransporte", COALESCE(t."placa", ''), e."destinatario", e."direccion",
-		       to_char(e."fecha", 'YYYY-MM-DD'), e."estado"
+		SELECT e."idEntrega", e."idTransporte", COALESCE(t."placa", ''), e."idAlmacen", a."nombre",
+		       e."destinatario", e."direccion", to_char(e."fecha", 'YYYY-MM-DD'), e."estado"
 		FROM entregas e
 		LEFT JOIN transportes t ON t."idTransporte" = e."idTransporte"
+		INNER JOIN almacenes a ON a."idAlmacen" = e."idAlmacen"
 		WHERE ($1 = '' OR e."idEntrega" = $1)
 		ORDER BY e."fecha" DESC, e."idEntrega"`, idEntrega)
 	if err != nil {
@@ -34,7 +35,8 @@ func (r *RepositorioEntrega) consultar(idEntrega string) ([]domain.Entrega, erro
 	indice := map[string]int{}
 	for filas.Next() {
 		var e domain.Entrega
-		if err := filas.Scan(&e.IdEntrega, &e.IdTransporte, &e.Placa, &e.Destinatario, &e.Direccion, &e.Fecha, &e.Estado); err != nil {
+		if err := filas.Scan(&e.IdEntrega, &e.IdTransporte, &e.Placa, &e.IdAlmacen, &e.NombreAlmacen,
+			&e.Destinatario, &e.Direccion, &e.Fecha, &e.Estado); err != nil {
 			return nil, err
 		}
 		e.Detalles = []domain.DetalleEntrega{}
@@ -45,10 +47,13 @@ func (r *RepositorioEntrega) consultar(idEntrega string) ([]domain.Entrega, erro
 		return nil, err
 	}
 
+	// "disponible" es el stock actual en el almacén de la entrega; la interfaz avisa si no alcanza.
 	detalles, err := con.Query(`
-		SELECT d."idEntrega", d."idProducto", p."nombreProducto", d."cantidad"
+		SELECT d."idEntrega", d."idProducto", p."nombreProducto", d."cantidad", COALESCE(i."cantidad", 0)
 		FROM detalle_entrega d
 		INNER JOIN productos p ON p."idProducto" = d."idProducto"
+		INNER JOIN entregas e ON e."idEntrega" = d."idEntrega"
+		LEFT JOIN inventario i ON i."idProducto" = d."idProducto" AND i."idAlmacen" = e."idAlmacen"
 		WHERE ($1 = '' OR d."idEntrega" = $1)
 		ORDER BY p."nombreProducto"`, idEntrega)
 	if err != nil {
@@ -58,7 +63,7 @@ func (r *RepositorioEntrega) consultar(idEntrega string) ([]domain.Entrega, erro
 	for detalles.Next() {
 		var id string
 		var d domain.DetalleEntrega
-		if err := detalles.Scan(&id, &d.IdProducto, &d.NombreProducto, &d.Cantidad); err != nil {
+		if err := detalles.Scan(&id, &d.IdProducto, &d.NombreProducto, &d.Cantidad, &d.Disponible); err != nil {
 			return nil, err
 		}
 		if i, ok := indice[id]; ok {
@@ -103,9 +108,9 @@ func (r *RepositorioEntrega) GuardarEntrega(e domain.Entrega) error {
 	}
 	defer tx.Rollback()
 	if _, err := tx.Exec(`
-		INSERT INTO entregas ("idEntrega", "idTransporte", "destinatario", "direccion", "fecha", "estado")
-		VALUES ($1, $2, $3, $4, $5, $6)`,
-		e.IdEntrega, e.IdTransporte, e.Destinatario, e.Direccion, e.Fecha, e.Estado); err != nil {
+		INSERT INTO entregas ("idEntrega", "idTransporte", "idAlmacen", "destinatario", "direccion", "fecha", "estado")
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		e.IdEntrega, e.IdTransporte, e.IdAlmacen, e.Destinatario, e.Direccion, e.Fecha, e.Estado); err != nil {
 		return traducirError(err)
 	}
 	if err := insertarDetalles(tx, e.IdEntrega, e.Detalles); err != nil {
@@ -114,7 +119,7 @@ func (r *RepositorioEntrega) GuardarEntrega(e domain.Entrega) error {
 	return tx.Commit()
 }
 
-func (r *RepositorioEntrega) ReemplazarDetalles(idEntrega string, detalles []domain.DetalleEntrega, estados []domain.EstadoEntrega) error {
+func (r *RepositorioEntrega) ReemplazarDetalles(idEntrega, idAlmacen string, detalles []domain.DetalleEntrega, estados []domain.EstadoEntrega) error {
 	tx, err := r.db.ObtenerConexion().Begin()
 	if err != nil {
 		return err
@@ -138,6 +143,11 @@ func (r *RepositorioEntrega) ReemplazarDetalles(idEntrega string, detalles []dom
 		return domain.Conflicto("los productos solo se editan en estado pendiente o asignada")
 	}
 
+	if idAlmacen != "" {
+		if _, err := tx.Exec(`UPDATE entregas SET "idAlmacen" = $1 WHERE "idEntrega" = $2`, idAlmacen, idEntrega); err != nil {
+			return traducirError(err)
+		}
+	}
 	if _, err := tx.Exec(`DELETE FROM detalle_entrega WHERE "idEntrega" = $1`, idEntrega); err != nil {
 		return err
 	}

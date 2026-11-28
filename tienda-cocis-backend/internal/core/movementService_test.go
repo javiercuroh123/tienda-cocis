@@ -3,34 +3,7 @@ package core
 import (
 	"testing"
 	"tienda-cocis-backend/internal/domain"
-	"tienda-cocis-backend/internal/ports"
 )
-
-// fakeTx registra las llamadas en orden para verificar el trabajo enviado a la Unit of Work.
-type fakeTx struct{ llamadas []string }
-
-func (f *fakeTx) Sumar(p, a string, c int) error {
-	f.llamadas = append(f.llamadas, "sumar:"+a)
-	return nil
-}
-func (f *fakeTx) Restar(p, a string, c int) error {
-	f.llamadas = append(f.llamadas, "restar:"+a)
-	return nil
-}
-func (f *fakeTx) RegistrarMovimiento(m domain.Movimiento) error {
-	f.llamadas = append(f.llamadas, "mov:"+m.Tipo)
-	return nil
-}
-
-type fakeUoW struct {
-	tx    *fakeTx
-	usada bool
-}
-
-func (u *fakeUoW) Ejecutar(trabajo func(ports.InventarioTx) error) error {
-	u.usada = true
-	return trabajo(u.tx)
-}
 
 func TestRegistrarRechazaSolicitudesInvalidas(t *testing.T) {
 	uow := &fakeUoW{tx: &fakeTx{}}

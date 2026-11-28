@@ -78,12 +78,6 @@ func (t *tablaCatalogo[T]) Borrar(id string) error {
 	return exigirFila(res, err, t.nombre+" no encontrado")
 }
 
-func NuevoRepositorioUsuario(db *DatabaseConnection) ports.CatalogRepository[domain.Usuario] {
-	return &tablaCatalogo[domain.Usuario]{db: db, tabla: "usuarios", nombre: "usuario",
-		columnas: []string{"idUsuario", "nombre", "correo"},
-		valores:  func(u *domain.Usuario) []any { return []any{&u.IdUsuario, &u.Nombre, &u.Correo} }}
-}
-
 func NuevoRepositorioAlmacen(db *DatabaseConnection) ports.CatalogRepository[domain.Almacen] {
 	return &tablaCatalogo[domain.Almacen]{db: db, tabla: "almacenes", nombre: "almacen",
 		columnas: []string{"idAlmacen", "nombre", "direccion"},

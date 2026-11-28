@@ -1442,3 +1442,132 @@ select.input {
   place-items: center;
   flex-shrink: 0;
 }
+
+/* ---------- Inicio de sesión ---------- */
+.login-page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--fondo);
+}
+
+.login-card {
+  width: 100%;
+  max-width: 400px;
+  display: grid;
+  gap: 20px;
+  padding: 32px;
+  background: var(--superficie);
+  border: 1px solid var(--borde);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sombra-lg);
+}
+
+.login-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.login-brand .logo {
+  width: 40px;
+  height: 40px;
+}
+
+.login-brand-name {
+  font-weight: 600;
+  font-size: 16px;
+  line-height: 22px;
+}
+
+.login-brand-sub,
+.login-subtitle {
+  color: var(--texto-2);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.login-title {
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+/* ---------- Menú de usuario (barra superior) ---------- */
+.user-menu {
+  position: relative;
+}
+
+.user-menu-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 4px 4px;
+  border-radius: var(--r-md);
+  color: var(--texto-2);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.user-menu-btn:hover {
+  background: var(--hover);
+}
+
+.user-menu-text {
+  display: grid;
+  text-align: left;
+}
+
+.user-menu-name {
+  color: var(--texto);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+}
+
+.user-menu-role {
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.user-menu-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  min-width: 210px;
+  padding: 6px;
+  background: var(--superficie);
+  border: 1px solid var(--borde);
+  border-radius: var(--r-md);
+  box-shadow: var(--sombra-lg);
+  z-index: 40;
+}
+
+.user-menu-list button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--texto);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.user-menu-list button:hover {
+  background: var(--hover);
+}
+
+@media (max-width: 640px) {
+  .user-menu-text {
+    display: none;
+  }
+}

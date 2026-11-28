@@ -79,24 +79,22 @@ openssl rand -hex 32
 
 Guarda la cadena generada como `POSTGRES_PASSWORD` en `.env.ec2`. Debe ser
 hexadecimal, para que funcione directamente dentro de `DATABASE_URL`.
-Genera después el hash de la contraseña de acceso a la web:
+Define después la contraseña inicial del administrador de la aplicación:
 
 ```bash
-sudo docker run --rm -it caddy:2-alpine caddy hash-password
 nano .env.ec2
 ```
 
-El comando solicita la contraseña sin mostrarla. Pega el hash completo como
-`DEMO_PASSWORD_HASH`, **entre comillas simples**, conservando todos los `$`:
-
 ```dotenv
-DEMO_PASSWORD_HASH='PEGAR_AQUI_EL_HASH_COMPLETO'
+ADMIN_PASSWORD_INICIAL=una-clave-de-al-menos-8-caracteres
 ```
 
-Mantén `DEMO_USER=seminario`, `SITE_ADDRESS=http://localhost`,
-`LISTEN_IP=127.0.0.1`, `HTTP_PORT=8088` y `HTTPS_PORT=8443`.
-La contraseña web es distinta de la contraseña de PostgreSQL. El navegador
-pedirá el usuario `seminario` y la contraseña original, no el hash.
+Mantén `SITE_ADDRESS=http://localhost`, `LISTEN_IP=127.0.0.1`,
+`HTTP_PORT=8088` y `HTTPS_PORT=8443`. Esa contraseña es distinta de la de
+PostgreSQL: con ella se entra como `admin@tiendacocis.local` en la página de
+login, y desde *Usuarios* se crean las cuentas de almaceneros y repartidores.
+El backend solo la usa mientras ningún administrador tenga contraseña; después
+puedes borrarla del archivo.
 
 ## 4. Iniciar los servicios
 
@@ -124,9 +122,10 @@ $ec2Key = "$env:USERPROFILE\Downloads\tienda-cocis.pem"
 ssh -i "$ec2Key" -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8088:127.0.0.1:8088 "ubuntu@$ec2Address"
 ```
 
-Abre **http://localhost:8088** y entra con las credenciales de la demo.
+Abre **http://localhost:8088** e inicia sesión con `admin@tiendacocis.local`
+y la contraseña de `ADMIN_PASSWORD_INICIAL`.
 El tramo entre tu PC y AWS está cifrado por SSH. No abras el puerto 8088 en
-AWS ni cambies `LISTEN_IP` a `0.0.0.0` mientras uses HTTP con contraseña.
+AWS ni cambies `LISTEN_IP` a `0.0.0.0` mientras uses HTTP: la contraseña viajaría sin cifrar.
 Esta opción sirve para presentar desde tu computadora o compartir pantalla;
 no proporciona todavía un enlace público para los compañeros.
 
@@ -164,8 +163,9 @@ sudo docker compose --env-file .env.ec2 -f compose.ec2.yaml logs --tail=80 proxy
 ```
 
 Caddy obtiene y renueva el certificado cuando el DNS y los puertos son
-correctos. Abre `https://tienda.tudominio.com`. La contraseña protege tanto
-la interfaz como `/api/*`. Esta protección es para la demo: no implementa
+correctos. Abre `https://tienda.tudominio.com`. La página de login queda
+visible para cualquiera que tenga la URL; los datos y `/api/*` exigen una
+sesión iniciada, y la cookie viaja marcada como `Secure` detrás de HTTPS. Esta protección es para la demo: no implementa
 usuarios individuales, roles ni auditoría de un sistema comercial.
 
 ## 7. Datos y mantenimiento
@@ -187,17 +187,23 @@ considerarlo recuperable. `pg_restore --list` permite inspeccionar su índice.
 Después de subir código actualizado, ejecuta de nuevo `up -d --build --wait`.
 
 **Migraciones de esquema.** Si la base ya existía antes del módulo logístico,
-respalda y aplica `db/migrations/001_logistica.sql` antes de levantar el
+respalda y aplica las migraciones de `db/migrations/` en orden antes de levantar el
 backend nuevo (`up -d db` recrea solo el contenedor de PostgreSQL para montar
 `/migraciones`; el volumen se conserva):
 
 ```bash
 sudo docker compose --env-file .env.ec2 -f compose.ec2.yaml up -d db
 sudo docker compose --env-file .env.ec2 -f compose.ec2.yaml exec -T db psql -v ON_ERROR_STOP=1 -U cocis -d tiendacocis -f /migraciones/001_logistica.sql
+sudo docker compose --env-file .env.ec2 -f compose.ec2.yaml exec -T db psql -v ON_ERROR_STOP=1 -U cocis -d tiendacocis -f /migraciones/002_entregas_stock.sql
+sudo docker compose --env-file .env.ec2 -f compose.ec2.yaml exec -T db psql -v ON_ERROR_STOP=1 -U cocis -d tiendacocis -f /migraciones/003_usuarios_acceso.sql
 ```
 
-La migración es idempotente, transaccional y conserva la tabla `almacen`
-original. Detalles en el README, sección 6.
+Las migraciones son idempotentes y transaccionales: si una ya está aplicada, solo
+lo informa. 001 conserva la tabla `almacen` original; 002 asigna las entregas
+existentes al Almacén principal; 003 agrega roles y sesiones (los usuarios que ya
+existían quedan sin contraseña hasta que el administrador les asigne una).
+Al pasar a la versión con login, quita `DEMO_USER` y `DEMO_PASSWORD_HASH` de
+`.env.ec2` y agrega `ADMIN_PASSWORD_INICIAL`. Detalles en el README, sección 6.
 No uses `down -v`: elimina los volúmenes y los datos. `db/init.sql` solo se
 ejecuta cuando el volumen de PostgreSQL está vacío. Cambiar
 `POSTGRES_PASSWORD` en el archivo no cambia la contraseña de una base ya
@@ -213,7 +219,8 @@ inicializa una base nueva con los datos de ejemplo.
 |---|---|
 | SSH no conecta | IP actual, instancia encendida, usuario `ubuntu`, clave correcta y puerto 22 desde tu IP actual |
 | Puerto local ocupado | Cambia solo el primer `8088` del argumento `-L` y usa ese puerto en el navegador |
-| Error 401 | Usuario y contraseña de demo; verifica comillas simples del hash en `.env.ec2` |
+| No puedo iniciar sesión | `ADMIN_PASSWORD_INICIAL` en `.env.ec2` y que la migración 003 esté aplicada; el log del backend avisa si ningún administrador tiene contraseña |
+| Error 401 en la API | Sesión vencida (12 h) o cerrada: vuelve a iniciar sesión |
 | Error 502 | Estado de backend/frontend y sus logs |
 | Backend unhealthy | Contraseña de DB, estado de PostgreSQL y logs del backend |
 | Frontend intenta localhost:8080 | Reconstruye con el Dockerfile incluido; `/api` se configura durante el build |
@@ -226,4 +233,3 @@ inicializa una base nueva con los datos de ejemplo.
 - [Precios de EC2](https://aws.amazon.com/ec2/pricing/on-demand/)
 - [Instalación oficial de Docker en Ubuntu](https://docs.docker.com/engine/install/ubuntu/)
 - [Salida standalone de Next.js](https://nextjs.org/docs/15/app/api-reference/config/next-config-js/output)
-- [Autenticación de Caddy](https://caddyserver.com/docs/caddyfile/directives/basic_auth)

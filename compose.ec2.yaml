@@ -18,6 +18,8 @@ services:
       - pgdata:/var/lib/postgresql/data
       - ./db/init.sql:/docker-entrypoint-initdb.d/000_init.sql:ro
       - ./db/migrations/001_logistica.sql:/docker-entrypoint-initdb.d/001_logistica.sql:ro
+      - ./db/migrations/002_entregas_stock.sql:/docker-entrypoint-initdb.d/002_entregas_stock.sql:ro
+      - ./db/migrations/003_usuarios_acceso.sql:/docker-entrypoint-initdb.d/003_usuarios_acceso.sql:ro
       - ./db/migrations:/migraciones:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U cocis -d tiendacocis"]
@@ -33,11 +35,15 @@ services:
       PORT: "8080"
       # Generar una contraseña hexadecimal evita caracteres reservados en la URL.
       DATABASE_URL: postgres://cocis:${POSTGRES_PASSWORD:?Configura POSTGRES_PASSWORD}@db:5432/tiendacocis?sslmode=disable
+      # Contraseña inicial de admin@tiendacocis.local; solo se usa si ningún administrador tiene una.
+      ADMIN_PASSWORD_INICIAL: ${ADMIN_PASSWORD_INICIAL:-}
+      # La cookie ya es Secure cuando Caddy atiende por HTTPS (X-Forwarded-Proto); esto la fuerza.
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
     depends_on:
       db:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/products"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/health"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -69,8 +75,6 @@ services:
       - "${LISTEN_IP:-127.0.0.1}:${HTTPS_PORT:-8443}:443"
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:-http://localhost}
-      DEMO_USER: ${DEMO_USER:-seminario}
-      DEMO_PASSWORD_HASH: ${DEMO_PASSWORD_HASH:?Configura DEMO_PASSWORD_HASH en .env.ec2}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

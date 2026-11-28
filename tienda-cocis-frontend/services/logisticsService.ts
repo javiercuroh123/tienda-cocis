@@ -3,9 +3,9 @@ import type {
   DetalleEntrega,
   Entrega,
   EntregaEntrada,
-  EstadoEntrega,
   Movimiento,
   MovimientoEntrada,
+  SolicitudEstado,
 } from "../types";
 
 export async function obtenerMovimientos(filtro: { idProducto?: string; idAlmacen?: string } = {}) {
@@ -28,16 +28,18 @@ export function crearEntrega(datos: EntregaEntrada) {
   return peticionApi<Entrega>("/deliveries", { method: "POST", body: JSON.stringify(datos) });
 }
 
-export function actualizarDetallesEntrega(idEntrega: string, detalles: DetalleEntrega[]) {
+/** Reemplaza los productos y, si se indica, el almacén de origen (solo en pendiente o asignada). */
+export function actualizarDetallesEntrega(idEntrega: string, idAlmacen: string, detalles: DetalleEntrega[]) {
   return peticionApi<Entrega>(`/deliveries/${encodeURIComponent(idEntrega)}/items`, {
     method: "PUT",
-    body: JSON.stringify({ detalles }),
+    body: JSON.stringify({ idAlmacen, detalles }),
   });
 }
 
-export function cambiarEstadoEntrega(idEntrega: string, estado: EstadoEntrega, idTransporte = "") {
+/** Despachar (en_transito) descuenta stock; cancelar en ruta lo devuelve. Ambos piden idUsuario. */
+export function cambiarEstadoEntrega(idEntrega: string, solicitud: SolicitudEstado) {
   return peticionApi<Entrega>(`/deliveries/${encodeURIComponent(idEntrega)}/estado`, {
     method: "POST",
-    body: JSON.stringify({ estado, idTransporte }),
+    body: JSON.stringify(solicitud),
   });
 }

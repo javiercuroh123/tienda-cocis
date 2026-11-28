@@ -9,6 +9,9 @@ type Usuario struct {
 	IdUsuario string `json:"idUsuario"`
 	Nombre    string `json:"nombre"`
 	Correo    string `json:"correo"`
+	Rol       Rol    `json:"rol"`
+	Activo    bool   `json:"activo"`
+	ClaveHash string `json:"-"` // bcrypt; vacío si la cuenta aún no tiene contraseña
 }
 
 type Proveedor struct {
@@ -36,7 +39,7 @@ type Transporte struct {
 
 func (u *Usuario) Identificador() *string { return &u.IdUsuario }
 func (u *Usuario) Normalizar() error {
-	u.Nombre, u.Correo = strings.TrimSpace(u.Nombre), strings.ToLower(strings.TrimSpace(u.Correo))
+	u.Nombre, u.Correo = strings.TrimSpace(u.Nombre), NormalizarCorreo(u.Correo)
 	if u.Nombre == "" {
 		return Invalido("el nombre es obligatorio")
 	}
@@ -94,6 +97,7 @@ type Movimiento struct {
 	Cantidad        int       `json:"cantidad"`
 	FechaHora       time.Time `json:"fechaHora"`
 	IdTransferencia *string   `json:"idTransferencia"`
+	IdEntrega       *string   `json:"idEntrega"` // entrega que generó el movimiento (despacho o devolución)
 }
 
 // SolicitudMovimiento es la orden de entrada, salida o transferencia.

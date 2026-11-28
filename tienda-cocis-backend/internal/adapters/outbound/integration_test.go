@@ -6,12 +6,14 @@ package outbound_test
 import (
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"tienda-cocis-backend/internal/adapters/outbound"
 	"tienda-cocis-backend/internal/core"
 	"tienda-cocis-backend/internal/domain"
 	"tienda-cocis-backend/internal/ports"
+	"time"
 )
 
 type entorno struct {
@@ -21,7 +23,10 @@ type entorno struct {
 	productos   ports.ProductService
 	almacenes   ports.CatalogService[domain.Almacen]
 	transportes ports.CatalogService[domain.Transporte]
-	usuarios    ports.CatalogService[domain.Usuario]
+	usuarios    ports.UserService
+	auth        ports.AuthService
+	usuariosDB  ports.UsuarioRepository
+	sesionesDB  ports.SesionRepository
 }
 
 func preparar(t *testing.T) *entorno {
@@ -32,14 +37,18 @@ func preparar(t *testing.T) *entorno {
 	}
 	os.Setenv("DATABASE_URL", url)
 	db := outbound.ObtenerInstancia() // Singleton: el mismo pool para todos los adaptadores
+	usuariosDB, sesionesDB := outbound.NuevoRepositorioUsuarios(db), outbound.NuevoRepositorioSesiones(db)
 	return &entorno{
+		usuarios:    core.NuevoServicioUsuarios(usuariosDB, sesionesDB),
+		auth:        core.NuevoServicioAuth(usuariosDB, sesionesDB, time.Now),
+		usuariosDB:  usuariosDB,
+		sesionesDB:  sesionesDB,
 		db:          db,
 		movimientos: core.NuevoServicioMovimiento(outbound.NuevaUnidadDeTrabajo(db), outbound.NuevoRepositorioMovimiento(db)),
-		entregas:    core.NuevoServicioEntrega(outbound.NuevoRepositorioEntrega(db)),
+		entregas:    core.NuevoServicioEntrega(outbound.NuevoRepositorioEntrega(db), outbound.NuevaUnidadDeTrabajo(db)),
 		productos:   core.NuevoServicioProducto(outbound.NuevoRepositorioProducto(db)),
 		almacenes:   core.NuevoServicioCatalogo[domain.Almacen](outbound.NuevoRepositorioAlmacen(db), "alm"),
 		transportes: core.NuevoServicioCatalogo[domain.Transporte](outbound.NuevoRepositorioTransporte(db), "trp"),
-		usuarios:    core.NuevoServicioCatalogo[domain.Usuario](outbound.NuevoRepositorioUsuario(db), "usr"),
 	}
 }
 
@@ -224,49 +233,163 @@ func TestSalidasConcurrentesNoDejanSaldoNegativo(t *testing.T) {
 	}
 }
 
-func TestEntregaFlujoCompleto(t *testing.T) {
-	e := preparar(t)
-	producto, _, _ := e.escenario(t)
+// nuevaEntrega crea un vehículo y una entrega pendiente desde el almacén indicado.
+func (e *entorno) nuevaEntrega(t *testing.T, producto, almacen string, cantidad int) (*domain.Entrega, string) {
+	t.Helper()
 	vehiculo, err := e.transportes.Crear(domain.Transporte{Placa: "T-" + producto[5:], Conductor: "Ana", Tipo: "furgoneta"})
 	if err != nil {
 		t.Fatal(err)
 	}
-
 	creada, err := e.entregas.Crear(domain.Entrega{Destinatario: "Cliente", Direccion: "Av. Lima 123", Fecha: "2026-11-20",
-		Detalles: []domain.DetalleEntrega{{IdProducto: producto, Cantidad: 2}}})
+		IdAlmacen: almacen, Detalles: []domain.DetalleEntrega{{IdProducto: producto, Cantidad: cantidad}}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	return creada, vehiculo.IdTransporte
+}
+
+func estado(estado domain.EstadoEntrega) domain.SolicitudEstado {
+	return domain.SolicitudEstado{Estado: estado, IdUsuario: "usr-admin"}
+}
+
+func TestEntregaFlujoCompleto(t *testing.T) {
+	e := preparar(t)
+	producto, almacen, _ := e.escenario(t)
+	if _, err := e.movimientos.Registrar(entrada(producto, almacen, 10)); err != nil {
+		t.Fatal(err)
+	}
+	creada, vehiculo := e.nuevaEntrega(t, producto, almacen, 2)
 	if creada.Estado != domain.Pendiente || len(creada.Detalles) != 1 || creada.Detalles[0].Cantidad != 2 {
 		t.Fatalf("entrega creada incorrecta: %+v", creada)
 	}
+	if creada.IdAlmacen != almacen || creada.NombreAlmacen == "" || creada.Detalles[0].Disponible != 10 {
+		t.Fatalf("almacen o disponible incorrectos: %+v", creada)
+	}
 
-	if _, err := e.entregas.CambiarEstado(creada.IdEntrega, domain.Entregada, ""); !esConflicto(err) {
+	if _, err := e.entregas.CambiarEstado(creada.IdEntrega, estado(domain.Entregada)); !esConflicto(err) {
 		t.Errorf("pendiente -> entregada deberia ser conflicto, obtuvo %v", err)
 	}
-	if _, err := e.entregas.CambiarEstado(creada.IdEntrega, domain.Asignada, ""); err == nil {
+	if _, err := e.entregas.CambiarEstado(creada.IdEntrega, estado(domain.Asignada)); err == nil {
 		t.Error("asignar sin vehiculo deberia fallar")
 	}
 
-	asignada, err := e.entregas.CambiarEstado(creada.IdEntrega, domain.Asignada, vehiculo.IdTransporte)
+	asignada, err := e.entregas.CambiarEstado(creada.IdEntrega, domain.SolicitudEstado{Estado: domain.Asignada, IdTransporte: vehiculo})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if asignada.IdTransporte == nil || *asignada.IdTransporte != vehiculo.IdTransporte {
+	if asignada.IdTransporte == nil || *asignada.IdTransporte != vehiculo {
 		t.Fatalf("vehiculo no asignado: %+v", asignada)
 	}
-	for _, estado := range []domain.EstadoEntrega{domain.EnTransito, domain.Entregada} {
-		if _, err := e.entregas.CambiarEstado(creada.IdEntrega, estado, ""); err != nil {
-			t.Fatalf("transicion a %s: %v", estado, err)
+	for _, s := range []domain.EstadoEntrega{domain.EnTransito, domain.Entregada} {
+		if _, err := e.entregas.CambiarEstado(creada.IdEntrega, estado(s)); err != nil {
+			t.Fatalf("transicion a %s: %v", s, err)
 		}
 	}
-	if _, err := e.entregas.ActualizarDetalles(creada.IdEntrega, []domain.DetalleEntrega{{IdProducto: producto, Cantidad: 1}}); !esConflicto(err) {
+	if _, err := e.entregas.ActualizarDetalles(creada.IdEntrega, "", []domain.DetalleEntrega{{IdProducto: producto, Cantidad: 1}}); !esConflicto(err) {
 		t.Errorf("editar productos de una entrega entregada deberia ser conflicto, obtuvo %v", err)
 	}
 
 	// Un transporte usado por una entrega no se puede eliminar.
-	if err := e.transportes.Eliminar(vehiculo.IdTransporte); !esConflicto(err) {
+	if err := e.transportes.Eliminar(vehiculo); !esConflicto(err) {
 		t.Errorf("eliminar transporte referenciado deberia ser conflicto, obtuvo %v", err)
+	}
+}
+
+func TestDespacharDescuentaStockYRegistraSalidaVinculada(t *testing.T) {
+	e := preparar(t)
+	producto, almacen, _ := e.escenario(t)
+	if _, err := e.movimientos.Registrar(entrada(producto, almacen, 10)); err != nil {
+		t.Fatal(err)
+	}
+	creada, vehiculo := e.nuevaEntrega(t, producto, almacen, 4)
+	if _, err := e.entregas.CambiarEstado(creada.IdEntrega, domain.SolicitudEstado{Estado: domain.Asignada, IdTransporte: vehiculo}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.entregas.CambiarEstado(creada.IdEntrega, estado(domain.EnTransito)); err != nil {
+		t.Fatal(err)
+	}
+	if c := e.cantidad(t, producto, almacen); c != 6 {
+		t.Errorf("cantidad tras despachar = %d, esperado 6", c)
+	}
+
+	historial, err := e.movimientos.Listar(producto, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	vinculadas := 0
+	for _, m := range historial {
+		if m.IdEntrega != nil && *m.IdEntrega == creada.IdEntrega {
+			vinculadas++
+			if m.Tipo != "salida" || m.Cantidad != 4 || m.IdAlmacen != almacen {
+				t.Errorf("salida vinculada incorrecta: %+v", m)
+			}
+		}
+	}
+	if vinculadas != 1 {
+		t.Errorf("salidas vinculadas = %d, esperado 1", vinculadas)
+	}
+}
+
+func TestDespacharSinStockNoCambiaEstadoNiSaldo(t *testing.T) {
+	e := preparar(t)
+	producto, almacen, _ := e.escenario(t)
+	if _, err := e.movimientos.Registrar(entrada(producto, almacen, 3)); err != nil {
+		t.Fatal(err)
+	}
+	creada, vehiculo := e.nuevaEntrega(t, producto, almacen, 5)
+	if _, err := e.entregas.CambiarEstado(creada.IdEntrega, domain.SolicitudEstado{Estado: domain.Asignada, IdTransporte: vehiculo}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.entregas.CambiarEstado(creada.IdEntrega, estado(domain.EnTransito)); !esConflicto(err) {
+		t.Fatalf("despachar sin stock deberia ser conflicto, obtuvo %v", err)
+	}
+	actual, err := e.entregas.Listar()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, en := range actual {
+		if en.IdEntrega == creada.IdEntrega && en.Estado != domain.Asignada {
+			t.Errorf("la entrega debe seguir asignada, esta en %s", en.Estado)
+		}
+	}
+	if c, n := e.cantidad(t, producto, almacen), e.contarMovimientos(t, producto); c != 3 || n != 1 {
+		t.Errorf("cantidad=%d movimientos=%d, esperado 3 y 1 (solo la entrada)", c, n)
+	}
+}
+
+func TestCancelarEntregaEnRutaDevuelveStock(t *testing.T) {
+	e := preparar(t)
+	producto, almacen, otro := e.escenario(t)
+	if _, err := e.movimientos.Registrar(entrada(producto, almacen, 8)); err != nil {
+		t.Fatal(err)
+	}
+	creada, vehiculo := e.nuevaEntrega(t, producto, otro, 5)
+	// Antes de despachar se puede cambiar el almacén de origen.
+	editada, err := e.entregas.ActualizarDetalles(creada.IdEntrega, almacen, []domain.DetalleEntrega{{IdProducto: producto, Cantidad: 5}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if editada.IdAlmacen != almacen || editada.Detalles[0].Disponible != 8 {
+		t.Fatalf("cambio de almacen no aplicado: %+v", editada)
+	}
+	if _, err := e.entregas.CambiarEstado(creada.IdEntrega, domain.SolicitudEstado{Estado: domain.Asignada, IdTransporte: vehiculo}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.entregas.CambiarEstado(creada.IdEntrega, estado(domain.EnTransito)); err != nil {
+		t.Fatal(err)
+	}
+	if c := e.cantidad(t, producto, almacen); c != 3 {
+		t.Fatalf("cantidad tras despachar = %d, esperado 3", c)
+	}
+	cancelada, err := e.entregas.CambiarEstado(creada.IdEntrega, estado(domain.Cancelada))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cancelada.Estado != domain.Cancelada {
+		t.Errorf("estado = %s, esperado cancelada", cancelada.Estado)
+	}
+	if c, n := e.cantidad(t, producto, almacen), e.contarMovimientos(t, producto); c != 8 || n != 3 {
+		t.Errorf("cantidad=%d movimientos=%d, esperado 8 y 3 (entrada, salida y devolucion)", c, n)
 	}
 }
 
@@ -283,7 +406,71 @@ func TestEliminarProductoReferenciadoEsConflicto(t *testing.T) {
 
 func TestCorreoDuplicadoEsConflicto(t *testing.T) {
 	e := preparar(t)
-	if _, err := e.usuarios.Crear(domain.Usuario{Nombre: "Otro", Correo: "ADMIN@tiendacocis.local"}); !esConflicto(err) {
+	if _, err := e.usuarios.Crear(domain.SolicitudUsuario{Nombre: "Otro", Correo: "ADMIN@tiendacocis.local", Clave: "clave-otro"}); !esConflicto(err) {
 		t.Errorf("esperaba conflicto por correo duplicado, obtuvo %v", err)
+	}
+}
+
+// nuevaCuenta crea un almacenero con la clave "clave-prueba" y abre su sesión.
+func (e *entorno) nuevaCuenta(t *testing.T) (*domain.Usuario, string) {
+	t.Helper()
+	u, err := e.usuarios.Crear(domain.SolicitudUsuario{Nombre: "Cuenta " + t.Name(),
+		Correo: strings.ToLower(t.Name()) + "@pruebas.pe", Rol: domain.RolAlmacenero, Clave: "clave-prueba"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := e.auth.IniciarSesion(u.Correo, "clave-prueba")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u, token
+}
+
+func TestLoginYSesionConBaseReal(t *testing.T) {
+	e := preparar(t)
+	u, token := e.nuevaCuenta(t)
+	sesion, err := e.auth.UsuarioDeSesion(token)
+	if err != nil || sesion.IdUsuario != u.IdUsuario || sesion.Rol != domain.RolAlmacenero {
+		t.Fatalf("sesion = %+v, %v", sesion, err)
+	}
+	var enClaro int
+	if err := e.db.ObtenerConexion().QueryRow(`SELECT count(*) FROM sesiones WHERE "idSesion" = $1`, token).Scan(&enClaro); err != nil {
+		t.Fatal(err)
+	}
+	if enClaro != 0 {
+		t.Error("el token no debe guardarse en claro")
+	}
+}
+
+func TestSesionVencidaSeRechaza(t *testing.T) {
+	e := preparar(t)
+	_, token := e.nuevaCuenta(t)
+	futuro := core.NuevoServicioAuth(e.usuariosDB, e.sesionesDB, func() time.Time { return time.Now().Add(13 * time.Hour) })
+	if _, err := futuro.UsuarioDeSesion(token); err == nil {
+		t.Error("una sesion de mas de 12 horas deberia rechazarse")
+	}
+}
+
+func TestDesactivarCortaLaSesion(t *testing.T) {
+	e := preparar(t)
+	u, token := e.nuevaCuenta(t)
+	inactivo := false
+	if _, err := e.usuarios.Actualizar("usr-admin", u.IdUsuario, domain.SolicitudUsuario{Nombre: u.Nombre, Correo: u.Correo, Activo: &inactivo}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.auth.UsuarioDeSesion(token); err == nil {
+		t.Error("la sesion de un usuario desactivado deberia rechazarse")
+	}
+}
+
+func TestCambioDeRolRigeEnLaSiguientePeticion(t *testing.T) {
+	e := preparar(t)
+	u, token := e.nuevaCuenta(t)
+	if _, err := e.usuarios.Actualizar("usr-admin", u.IdUsuario, domain.SolicitudUsuario{Nombre: u.Nombre, Correo: u.Correo, Rol: domain.RolRepartidor}); err != nil {
+		t.Fatal(err)
+	}
+	sesion, err := e.auth.UsuarioDeSesion(token)
+	if err != nil || sesion.Rol != domain.RolRepartidor {
+		t.Errorf("sesion = %+v, %v; se esperaba rol repartidor", sesion, err)
 	}
 }

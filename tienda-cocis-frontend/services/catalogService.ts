@@ -1,5 +1,5 @@
 import { peticionApi } from "./api";
-import type { Almacen, Proveedor, Transporte, Usuario } from "../types";
+import type { Almacen, Proveedor, Transporte } from "../types";
 
 export interface ServicioCatalogo<T> {
   listar: () => Promise<T[]>;
@@ -9,7 +9,7 @@ export interface ServicioCatalogo<T> {
 }
 
 /** Crea las cuatro operaciones CRUD de un catálogo expuesto en /api/{ruta}. */
-function crearServicioCatalogo<T>(ruta: string): ServicioCatalogo<T> {
+export function crearServicioCatalogo<T>(ruta: string): ServicioCatalogo<T> {
   return {
     listar: async () => (await peticionApi<T[] | null>(ruta)) || [],
     crear: (datos) => peticionApi<T>(ruta, { method: "POST", body: JSON.stringify(datos) }),
@@ -19,7 +19,6 @@ function crearServicioCatalogo<T>(ruta: string): ServicioCatalogo<T> {
   };
 }
 
-export const usuarioService = crearServicioCatalogo<Usuario>("/users");
 export const proveedorService = crearServicioCatalogo<Proveedor>("/suppliers");
 export const almacenService = crearServicioCatalogo<Almacen>("/warehouses");
 export const transporteService = crearServicioCatalogo<Transporte>("/transports");

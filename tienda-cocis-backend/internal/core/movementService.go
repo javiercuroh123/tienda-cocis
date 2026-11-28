@@ -56,7 +56,7 @@ func (s *ServicioMovimiento) Registrar(sol domain.SolicitudMovimiento) ([]domain
 			nuevo("entrada", sol.IdAlmacenDestino, sol.Cantidad, &idTransferencia))
 	}
 
-	err := s.uow.Ejecutar(func(tx ports.InventarioTx) error {
+	err := s.uow.Ejecutar(func(tx ports.Transaccion) error {
 		for _, m := range movimientos {
 			var err error
 			if m.Tipo == "entrada" {

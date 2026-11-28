@@ -1,8 +1,5 @@
+# El acceso lo controla la aplicación (login con roles y sesión en la base).
 {$SITE_ADDRESS} {
-	basic_auth {
-		{env.DEMO_USER} {env.DEMO_PASSWORD_HASH}
-	}
-
 	encode zstd gzip
 
 	handle /api/* {

@@ -35,6 +35,25 @@ type MovementService interface {
 type DeliveryService interface {
 	Listar() ([]domain.Entrega, error)
 	Crear(entrega domain.Entrega) (*domain.Entrega, error)
-	ActualizarDetalles(idEntrega string, detalles []domain.DetalleEntrega) (*domain.Entrega, error)
-	CambiarEstado(idEntrega string, estado domain.EstadoEntrega, idTransporte string) (*domain.Entrega, error)
+	ActualizarDetalles(idEntrega, idAlmacen string, detalles []domain.DetalleEntrega) (*domain.Entrega, error)
+	CambiarEstado(idEntrega string, solicitud domain.SolicitudEstado) (*domain.Entrega, error)
+}
+
+// AuthService inicia y cierra sesiones. El token es el código en claro de la cookie.
+type AuthService interface {
+	IniciarSesion(correo, clave string) (token string, usuario *domain.Usuario, err error)
+	CerrarSesion(token string) error
+	UsuarioDeSesion(token string) (*domain.Usuario, error)
+	CambiarClave(idUsuario, claveActual, claveNueva string) error
+	// AsegurarAdministrador pone la contraseña inicial de usr-admin si ningún administrador tiene una.
+	AsegurarAdministrador(claveInicial string) error
+}
+
+// UserService gestiona las cuentas (solo administradores). idActor es quien hace el cambio.
+type UserService interface {
+	Listar() ([]domain.Usuario, error)
+	Crear(solicitud domain.SolicitudUsuario) (*domain.Usuario, error)
+	Actualizar(idActor, idUsuario string, solicitud domain.SolicitudUsuario) (*domain.Usuario, error)
+	RestablecerClave(idUsuario, claveNueva string) error
+	Eliminar(idActor, idUsuario string) error
 }

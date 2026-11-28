@@ -1,4 +1,4 @@
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080/api";
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "/api";
 
 interface ErrorApi {
   error?: string;
@@ -15,6 +15,12 @@ export async function peticionApi<T>(ruta: string, opciones: RequestInit = {}): 
   });
 
   const datos: unknown = await respuesta.json().catch(() => null);
+
+  // Sesión vencida o cerrada: volver al login recordando la página actual.
+  if (respuesta.status === 401 && typeof window !== "undefined" && window.location.pathname !== "/login") {
+    const actual = window.location.pathname + window.location.search;
+    window.location.assign(`/login?next=${encodeURIComponent(actual)}`);
+  }
 
   if (!respuesta.ok) {
     throw new Error((datos as ErrorApi | null)?.error || `Error HTTP ${respuesta.status}`);
