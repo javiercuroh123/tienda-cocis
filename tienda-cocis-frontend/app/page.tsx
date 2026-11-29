@@ -11,7 +11,12 @@ import { mensajeDeError } from "../services/api";
 import { haceCuanto, soles } from "../lib/format";
 import { useSesion } from "../components/sesion";
 import { puede } from "../lib/permisos";
-import type { Entrega, EstadoEntrega, Inventario, Movimiento, Producto } from "../types";
+import { claveDia, primerNombre } from "../lib/inicio";
+import { obtenerOrdenes } from "../services/purchaseService";
+import { userService } from "../services/userService";
+import EquipoCard from "../components/inicio/equipoCard";
+import TurnoCard from "../components/inicio/turnoCard";
+import type { Entrega, EstadoEntrega, Inventario, Movimiento, OrdenCompra, Producto, Usuario } from "../types";
 
 const ESTADOS: { estado: EstadoEntrega; etiqueta: string; color: string }[] = [
   { estado: "pendiente", etiqueta: "Pendiente", color: "var(--neutro)" },
@@ -26,27 +31,38 @@ function saludo() {
   return h < 12 ? "Buenos días" : h < 19 ? "Buenas tardes" : "Buenas noches";
 }
 
-/** Clave local AAAA-MM-DD de una fecha. */
-const claveDia = (d: Date) => d.toLocaleDateString("en-CA");
-
 export default function DashboardPage() {
   const { usuario } = useSesion();
   const pideCompras = puede(usuario.rol, "compras", true);
+  // El administrador ve al equipo; quien no puede ver Usuarios (almacenero) ve su turno.
+  const veEquipo = puede(usuario.rol, "usuarios", false);
+  const veCompras = puede(usuario.rol, "compras", false);
   const [productos, setProductos] = useState<Producto[]>([]);
   const [inventario, setInventario] = useState<Inventario[]>([]);
   const [entregas, setEntregas] = useState<Entrega[]>([]);
   const [movimientos, setMovimientos] = useState<Movimiento[]>([]);
+  const [usuarios, setUsuarios] = useState<Usuario[]>([]);
+  const [ordenes, setOrdenes] = useState<OrdenCompra[]>([]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState("");
 
   useEffect(() => {
     (async () => {
       try {
-        const [p, i, e, m] = await Promise.all([obtenerProductos(), obtenerInventario("estandar"), obtenerEntregas(), obtenerMovimientos()]);
+        const [p, i, e, m, u, o] = await Promise.all([
+          obtenerProductos(),
+          obtenerInventario("estandar"),
+          obtenerEntregas(),
+          obtenerMovimientos(),
+          veEquipo ? userService.listar() : Promise.resolve([] as Usuario[]),
+          veCompras ? obtenerOrdenes() : Promise.resolve([] as OrdenCompra[]),
+        ]);
         setProductos(p || []);
         setInventario(i || []);
         setEntregas(e);
         setMovimientos(m);
+        setUsuarios(u);
+        setOrdenes(o);
       } catch (err) {
         setError(mensajeDeError(err));
       } finally {
@@ -81,19 +97,34 @@ export default function DashboardPage() {
   return (
     <>
       <PageHeader
-        title={`${saludo()}`}
-        subtitle={`Resumen del almacén · ${new Date().toLocaleDateString("es-PE", { weekday: "long", day: "numeric", month: "short", year: "numeric" }).replace(".", "")}`}
+        title={primerNombre(usuario.nombre) ? `${saludo()}, ${primerNombre(usuario.nombre)}` : saludo()}
+        subtitle={`${veEquipo ? "Vista general" : "Tu turno"} · ${new Date().toLocaleDateString("es-PE", { weekday: "long", day: "numeric", month: "short", year: "numeric" }).replace(".", "")}`}
         actions={
-          <>
-            <Link href="/movements">
-              <Button variant="secondary" icon="movimientos">
-                Registrar movimiento
-              </Button>
-            </Link>
-            <Link href="/products/create">
-              <Button icon="mas">Nuevo producto</Button>
-            </Link>
-          </>
+          veEquipo ? (
+            <>
+              <Link href="/users">
+                <Button variant="secondary" icon="usuarios">
+                  Gestionar usuarios
+                </Button>
+              </Link>
+              <Link href="/products/create">
+                <Button icon="mas">Nuevo producto</Button>
+              </Link>
+            </>
+          ) : (
+            <>
+              <Link href="/movements">
+                <Button variant="secondary" icon="movimientos">
+                  Registrar movimiento
+                </Button>
+              </Link>
+              {pideCompras && (
+                <Link href="/purchases?nuevo=1">
+                  <Button icon="mas">Nueva orden</Button>
+                </Link>
+              )}
+            </>
+          )
         }
       />
 
@@ -111,6 +142,53 @@ export default function DashboardPage() {
           loading={cargando}
         />
         <StatCard label="Valor del almacén" value={soles(valorTotal)} detail="Valorización estándar" icon="billetera" loading={cargando} />
+      </div>
+
+      {/* Fila propia de cada rol: el administrador ve al equipo, el almacenero su turno. */}
+      <div className="dos-columnas">
+        {veEquipo ? (
+          <>
+            <EquipoCard usuarios={usuarios} movimientos={movimientos} cargando={cargando} />
+            <Card title="Actividad reciente" subtitle="Últimos movimientos y quién los registró">
+              {cargando ? (
+                <SkeletonRows rows={3} cols={1} />
+              ) : movimientos.length === 0 ? (
+                <p style={{ color: "var(--texto-2)" }}>Aún no hay movimientos.</p>
+              ) : (
+                movimientos.slice(0, 5).map((m) => {
+                  const entrada = m.tipo === "entrada";
+                  return (
+                    <div key={m.idMovimiento} style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                      <span className="activity-icon" style={{ background: entrada ? "var(--exito-bg)" : "var(--adv-bg)", color: entrada ? "var(--exito-fg)" : "var(--adv-fg)" }}>
+                        <Icon name={entrada ? "entrada" : "salida"} size={16} />
+                      </span>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <p style={{ fontSize: 13, fontWeight: 500 }}>
+                          {entrada ? "Entrada" : "Salida"} de {m.cantidad} uds
+                        </p>
+                        <p className="cell-sub">
+                          {m.nombreProducto} · {m.idTransferencia ? `Transferencia · ${m.nombreAlmacen}` : m.nombreAlmacen} · {m.nombreUsuario || "Usuario"}
+                        </p>
+                      </div>
+                      <span className="cell-sub" style={{ whiteSpace: "nowrap" }}>
+                        {haceCuanto(m.fechaHora)}
+                      </span>
+                    </div>
+                  );
+                })
+              )}
+            </Card>
+          </>
+        ) : (
+          <TurnoCard
+            idUsuario={usuario.idUsuario}
+            movimientos={movimientos}
+            porReponer={alertas.length}
+            ordenesPorRecibir={ordenes.filter((o) => o.estado === "enviada").length}
+            entregasPorDespachar={entregas.filter((e) => e.estado === "asignada").length}
+            cargando={cargando}
+          />
+        )}
       </div>
 
       <div className="dos-columnas">
@@ -201,66 +279,34 @@ export default function DashboardPage() {
         </Card>
       </div>
 
-      <div className="dos-columnas">
-        <Card title="Movimientos · últimos 7 días" subtitle="Unidades que entraron y salieron de todos los almacenes">
-          <div className="legend">
-            <span>
-              <span className="legend-swatch" style={{ background: "var(--exito)" }} />
-              Entradas <strong style={{ color: "var(--texto)", fontWeight: 500 }}>{totalEntradas} uds</strong>
-            </span>
-            <span>
-              <span className="legend-swatch" style={{ background: "var(--adv)" }} />
-              Salidas <strong style={{ color: "var(--texto)", fontWeight: 500 }}>{totalSalidas} uds</strong>
-            </span>
-          </div>
-          <div className="chart" role="img" aria-label={`Entradas ${totalEntradas} y salidas ${totalSalidas} unidades en los últimos 7 días`}>
-            {[0.25, 0.5, 0.75].map((f) => (
-              <span key={f} className="chart-guide" style={{ bottom: `calc(28px + ${f} * (100% - 28px))` }} />
-            ))}
-            {semana.map((d, k) => (
-              <div key={d.clave} className="chart-col">
-                <div className="chart-bars">
-                  <span className="chart-bar" title={`${d.entradas} uds de entrada`} style={{ height: `${(d.entradas / maxSemana) * 100}%`, background: "var(--exito)" }} />
-                  <span className="chart-bar" title={`${d.salidas} uds de salida`} style={{ height: `${(d.salidas / maxSemana) * 100}%`, background: "var(--adv)" }} />
-                </div>
-                <span className="chart-label" style={k === 6 ? { color: "var(--texto)", fontWeight: 500 } : undefined}>
-                  {d.etiqueta}
-                </span>
+      <Card title="Movimientos · últimos 7 días" subtitle="Unidades que entraron y salieron de todos los almacenes">
+        <div className="legend">
+          <span>
+            <span className="legend-swatch" style={{ background: "var(--exito)" }} />
+            Entradas <strong style={{ color: "var(--texto)", fontWeight: 500 }}>{totalEntradas} uds</strong>
+          </span>
+          <span>
+            <span className="legend-swatch" style={{ background: "var(--adv)" }} />
+            Salidas <strong style={{ color: "var(--texto)", fontWeight: 500 }}>{totalSalidas} uds</strong>
+          </span>
+        </div>
+        <div className="chart" role="img" aria-label={`Entradas ${totalEntradas} y salidas ${totalSalidas} unidades en los últimos 7 días`}>
+          {[0.25, 0.5, 0.75].map((f) => (
+            <span key={f} className="chart-guide" style={{ bottom: `calc(28px + ${f} * (100% - 28px))` }} />
+          ))}
+          {semana.map((d, k) => (
+            <div key={d.clave} className="chart-col">
+              <div className="chart-bars">
+                <span className="chart-bar" title={`${d.entradas} uds de entrada`} style={{ height: `${(d.entradas / maxSemana) * 100}%`, background: "var(--exito)" }} />
+                <span className="chart-bar" title={`${d.salidas} uds de salida`} style={{ height: `${(d.salidas / maxSemana) * 100}%`, background: "var(--adv)" }} />
               </div>
-            ))}
-          </div>
-        </Card>
-
-        <Card title="Actividad reciente" subtitle="Últimos movimientos registrados">
-          {cargando ? (
-            <SkeletonRows rows={3} cols={1} />
-          ) : movimientos.length === 0 ? (
-            <p style={{ color: "var(--texto-2)" }}>Aún no hay movimientos.</p>
-          ) : (
-            movimientos.slice(0, 5).map((m) => {
-              const entrada = m.tipo === "entrada";
-              return (
-                <div key={m.idMovimiento} style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                  <span className="activity-icon" style={{ background: entrada ? "var(--exito-bg)" : "var(--adv-bg)", color: entrada ? "var(--exito-fg)" : "var(--adv-fg)" }}>
-                    <Icon name={entrada ? "entrada" : "salida"} size={16} />
-                  </span>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <p style={{ fontSize: 13, fontWeight: 500 }}>
-                      {entrada ? "Entrada" : "Salida"} de {m.cantidad} uds
-                    </p>
-                    <p className="cell-sub">
-                      {m.nombreProducto} · {m.idTransferencia ? `Transferencia · ${m.nombreAlmacen}` : m.nombreAlmacen}
-                    </p>
-                  </div>
-                  <span className="cell-sub" style={{ whiteSpace: "nowrap" }}>
-                    {haceCuanto(m.fechaHora)}
-                  </span>
-                </div>
-              );
-            })
-          )}
-        </Card>
-      </div>
+              <span className="chart-label" style={k === 6 ? { color: "var(--texto)", fontWeight: 500 } : undefined}>
+                {d.etiqueta}
+              </span>
+            </div>
+          ))}
+        </div>
+      </Card>
     </>
   );
 }
